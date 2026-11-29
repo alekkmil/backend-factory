@@ -224,6 +224,12 @@ export class OrderAccessService {
         ...(typeof receiving.phone === 'string' ? { phone: receiving.phone } : {}),
         ...(typeof receiving.locality === 'string' ? { locality: receiving.locality } : {}),
         ...(typeof receiving.address === 'string' ? { address: receiving.address } : {}),
+        ...(typeof receiving.postalCode === 'string' && receiving.postalCode
+          ? { postalCode: receiving.postalCode } : {}),
+        ...(typeof receiving.addressSupplement === 'string' && receiving.addressSupplement
+          ? { addressSupplement: receiving.addressSupplement } : {}),
+        ...(typeof receiving.deliveryNote === 'string' && receiving.deliveryNote
+          ? { deliveryNote: receiving.deliveryNote } : {}),
         ...(typeof receiving.office === 'string' ? { office: receiving.office } : {}),
         ...(typeof receiving.officeAddress === 'string' ? { officeAddress: receiving.officeAddress } : {}),
         ...(typeof receiving.cityId === 'string' ? { cityId: receiving.cityId } : {}),

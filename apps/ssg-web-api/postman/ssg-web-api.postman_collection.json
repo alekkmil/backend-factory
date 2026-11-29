@@ -275,7 +275,7 @@
               "options": { "raw": { "language": "json" } }
             },
             "url": "{{baseUrl}}/api/checkout/quotes",
-            "description": "Alternative to pickup, not an additional required step. BG only, eligible exact unit, customer delivery fee zero. Do not send office with address. Same quote capture and non-payable behavior as pickup. Replaces captured quote variables; review this quote's terms/totals before commitment."
+            "description": "Alternative to pickup, not an additional required step. BG only, eligible exact unit, customer delivery fee zero. Do not send office with address. Optional receiving.deliveryNote, receiving.postalCode and receiving.addressSupplement are snapshotted for the order and staff email; omit or use empty strings when not needed. Bulgarian national phone numbers are normalized to +359. Same quote capture and non-payable behavior as pickup. Replaces captured quote variables; review this quote's terms/totals before commitment."
           },
           "response": []
         },
@@ -334,7 +334,7 @@
               "options": { "raw": { "language": "json" } }
             },
             "url": "{{baseUrl}}/api/checkout/quotes",
-            "description": "Choose locality and office using the lookup requests first. Send cityId and officeCode only, not free-form locality/office/address. The quote snapshots the provider locationType as well as the office details. Unknown, moved or unavailable office returns 400 VALIDATION_ERROR with details.receiving.officeCode=office_unavailable; provider errors return 503. Office is revalidated against the immutable quote at commitment. Customer delivery fee zero; no transfer/split fulfilment."
+            "description": "Choose locality and office using the lookup requests first. Send cityId and officeCode, not free-form locality/office/address. Optional receiving.deliveryNote is snapshotted for the order and staff email. The quote snapshots the provider locationType as well as the office details. Unknown, moved or unavailable office returns 400 VALIDATION_ERROR with details.receiving.officeCode=office_unavailable; provider errors return 503. Office is revalidated against the immutable quote at commitment. Customer delivery fee zero; no transfer/split fulfilment."
           },
           "response": []
         },

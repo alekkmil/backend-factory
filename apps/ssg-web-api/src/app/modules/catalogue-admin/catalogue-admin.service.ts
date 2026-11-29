@@ -17,7 +17,7 @@ const DICTIONARY_SELECT = {
   code: true, group: true, active: true, appliesTo: true,
 } satisfies Prisma.DictionaryEntrySelect;
 const TRANSLATIONS_SELECT = {
-  locale: true, name: true, description: true,
+  locale: true, name: true, slug: true, description: true,
   seoTitle: true, seoDescription: true, ogImageId: true,
 } satisfies Prisma.ProductTranslationSelect;
 const REVISION_SELECT = {
@@ -144,10 +144,21 @@ export async function cloneProductRevisionToDraft(
 
 export function catalogueSlugPreview(title: string | null, locale: Locale): string | null {
   if (!title) return null;
-  const slug = title.trim().normalize('NFC').toLowerCase()
-    .replace(locale === 'bg' ? /[^а-яѝ0-9]+/g : /[^a-z0-9]+/g, '-')
+  const normalized = title.trim().toLowerCase().normalize('NFD')
+    .replace(/([a-z])\p{M}+/gu, '$1').normalize('NFC');
+  const slug = normalized
+    .replace(locale === 'bg' ? /[^а-яѝa-z0-9]+/g : /[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
   return slug || null;
+}
+
+export function cataloguePublicationSlug(
+  title: string | null,
+  locale: Locale,
+  previous: { name: string | null; slug: string | null } | undefined,
+): string | null {
+  return previous?.name === title && previous.slug
+    ? previous.slug : catalogueSlugPreview(title, locale);
 }
 
 @Injectable()
@@ -256,11 +267,13 @@ export class CatalogueAdminService {
       const draft = revision ? this.draft(product.productType, revision) : null;
       const currentTexts = product.currentRevisionIdRelation?.from_ProductTranslation_revisionId;
       const titleSlugs = {
-        bg: catalogueSlugPreview(
+        bg: cataloguePublicationSlug(
           draft ? draft.name_bg : currentTexts?.find((text) => text.locale === 'bg')?.name ?? null, 'bg',
+          currentTexts?.find((text) => text.locale === 'bg'),
         ),
-        en: catalogueSlugPreview(
+        en: cataloguePublicationSlug(
           draft ? draft.name_en : currentTexts?.find((text) => text.locale === 'en')?.name ?? null, 'en',
+          currentTexts?.find((text) => text.locale === 'en'),
         ),
       };
       const slug = {

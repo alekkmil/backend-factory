@@ -180,6 +180,21 @@ function nullableString(
   return value === null ? null : requiredString(value, maximum);
 }
 
+function homeHeritage(value: Prisma.JsonValue | undefined, locale: Locale) {
+  if (value === undefined || value === null) return null;
+  const heritage = recordValue(value);
+  assertKeys(heritage, ['bg', 'en']);
+  const localizations = (['bg', 'en'] as const).map((language) => {
+    const localized = recordValue(heritage[language]);
+    assertKeys(localized, ['heading', 'body']);
+    return {
+      heading: requiredString(localized.heading, 250),
+      body: requiredString(localized.body, 3000),
+    };
+  });
+  return localizations[locale === 'bg' ? 0 : 1];
+}
+
 function arrayValue(
   value: Prisma.JsonValue | undefined,
   maximum: number,
@@ -819,7 +834,7 @@ export class PublicContentService {
     if (homeRecords.length === 0) throw new NotFoundException();
     if (homeRecords.length !== 1) unavailable();
     const special = recordValue(homeRecords[0].specialData);
-    assertKeys(special, ['kind', 'section_keys', 'hero_slides']);
+    assertKeys(special, ['kind', 'section_keys', 'hero_slides', 'heritage']);
     if (special.kind !== 'home') unavailable();
     const keys = arrayValue(special.section_keys, 11);
     if (
@@ -925,7 +940,7 @@ export class PublicContentService {
       }
       sections.push({
         key,
-        content: null,
+        content: key === 'heritage' ? homeHeritage(special.heritage, locale) : null,
         content_blocks: contentBlocks.get(key) ?? [],
         ...(key === 'hero' ? { slides: heroSlides } : {}),
         products: productItems,
@@ -2157,7 +2172,8 @@ export class PublicContentService {
     const special = recordValue(value);
     if (special.kind !== type) unavailable();
     if (type === 'home') {
-      assertKeys(special, ['kind', 'section_keys', 'hero_slides']);
+      assertKeys(special, ['kind', 'section_keys', 'hero_slides', 'heritage']);
+      homeHeritage(special.heritage, locale);
       const keys = arrayValue(special.section_keys, 11);
       if (
         keys.length !== HOME_SECTIONS.length ||
