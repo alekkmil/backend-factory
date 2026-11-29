@@ -221,6 +221,18 @@ the Econt lookups below, not free-form `locality` or `office`. This changes the
 old free-form office quote contract; old office quotes must be recreated.
 Pickup has no delivery fields. The endpoint snapshots validated
 customer and cardholder details; do not send card numbers or security codes.
+Bulgarian national phone numbers such as `0888000000` are normalized to
+`+359888000000` for both buyer and recipient. The cardholder's
+`billingAddress` is limited to 50 characters. Delivery methods also accept an
+optional plain-text `receiving.deliveryNote` of up to 1000 characters;
+blank notes are omitted. The quote snapshots it, the customer order response
+returns it as `receiving.deliveryNote`, and the staff payment email includes
+it. Pickup does not accept a non-empty delivery note. Older orders cannot
+recover notes that were never saved.
+For address delivery, optional `receiving.postalCode` (up to 20 characters)
+and `receiving.addressSupplement` (up to 300 characters) are likewise
+snapshotted and shown in the customer order and staff email. They are not
+accepted for office delivery or pickup.
 
 For Econt office delivery:
 
@@ -552,10 +564,16 @@ GET /api/search?locale=en&q=gold&product_page=1&content_page=1&page_size=24
 `locale` and `q` are required. The trimmed NFC query is at most 200 characters;
 empty/whitespace queries return two empty groups without scanning the database.
 Page numbers default to 1; page size defaults to 24 and is limited to 100.
+There is no minimum nonempty query length (one character is accepted).
 Products match localized published names/descriptions using literal,
-case-insensitive substring matching, then the existing product projection.
+case-insensitive substring matching, public specifications, or an exact SSG
+model code with or without the `SSG-` prefix, then use the existing product
+projection. For English `ring`/`rings` and Bulgarian `пръстен`/`пръстени`,
+intentional word matches in product names precede incidental matches; both
+Bulgarian forms match the `пръстен` stem.
 The response contains `query`, `locale`, `products` and `content`; each group
-has `items`, `total`, `page` and `page_size`. Stable ID ordering and a
+has `items`, `total`, `page` and `page_size`. Stable ID ordering within each
+relevance group and a
 repeatable-read snapshot keep pages and counts consistent within each request.
 Search sends `X-Robots-Tag: noindex`.
 
@@ -810,7 +828,8 @@ adds `content_blocks` to each section. The HOME translation's ordered source
 blocks map as follows: block 0 to `hero`, block 1 to `consultation_stores`, and
 blocks 2 onward to `categories` (the current content has category copy followed
 by five category images). These blocks are projected with approved media URLs;
-they are separate from linked records/products/stores. `content` remains null.
+they are separate from linked records/products/stores. `content` remains null
+unless a section has independently configured content as described below.
 HOME `primary_image` is null in `/api/content/:id`; a category image must not be
 mistaken for a hero image. `/api/home` provides the mapped content directly, so
 no second HOME detail request is needed.
@@ -821,6 +840,32 @@ slides as `sections.find(section => section.key === "hero").slides`; absent
 configuration returns `[]`. Existing `content_blocks` and all links are retained.
 The frontend should render configured slides as the carousel; block 0 remains
 available as shared/fallback copy, not an additional slide.
+
+The Home heritage section accepts independent BG/EN heading and body in
+`special_data.heritage`, without editing the About page. Add the following
+property to the existing `special_data` in a fresh full-preservation
+`PUT /api/admin/website/content/home` (retain `kind`, `section_keys`, other
+special data, translations and links, and use the fresh `updated_at`):
+
+```json
+"heritage": {
+  "bg": {
+    "heading": "Зад бижутата",
+    "body": "Опознайте хората, вдъхновението и вниманието към детайла, които стоят зад Sea of Silver & Gold."
+  },
+  "en": {
+    "heading": "Behind the jewellery",
+    "body": "Meet the people and discover the inspiration and attention to detail behind Sea of Silver & Gold."
+  }
+}
+```
+
+Both locales are required if configured; headings are limited to 250
+characters and bodies to 3000. The renderer reads the selected locale from
+`sections.find(section => section.key === "heritage").content.heading` and
+`.body`. If not configured, `content` remains null. Existing `links` and
+`content_blocks` are unchanged. Deployment and publishing the example values
+are separate operations.
 
 To attach two slides, add this property to the **existing** `special_data`
 object of a fresh full-preservation HOME PUT (keep `kind` and `section_keys`).

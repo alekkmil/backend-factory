@@ -155,13 +155,20 @@ export class StaffPaymentNotificationService {
       const recipientPhone = text(receiving.phone);
       const locality = text(receiving.locality);
       const address = text(receiving.address);
+      const postalCode = text(receiving.postalCode);
+      const addressSupplement = text(receiving.addressSupplement);
+      const deliveryNote = text(receiving.deliveryNote);
       if (!recipientName || !recipientPhone || !locality || !address) {
         throw new OutboxDispatchError('CHECKOUT_SNAPSHOT_INVALID');
       }
       receivingLines = [
         `Получаване: ${receivingLabel}`, `Получател: ${recipientName}`,
         `Телефон на получателя: ${recipientPhone}`, `Населено място: ${locality}`,
-        `Адрес за доставка: ${address}`, 'Подгответе пратката за доставка до посочения адрес.',
+        ...(postalCode ? [`Пощенски код: ${postalCode}`] : []),
+        `Адрес за доставка: ${address}`,
+        ...(addressSupplement ? [`Допълнение към адреса: ${addressSupplement}`] : []),
+        ...(deliveryNote ? [`Бележка за доставката: ${deliveryNote}`] : []),
+        'Подгответе пратката за доставка до посочения адрес.',
       ];
     } else if (receiving.method === 'econt_office') {
       const recipientName = text(receiving.recipientName);
@@ -173,6 +180,7 @@ export class StaffPaymentNotificationService {
       let name = text(receiving.office);
       let address = text(receiving.officeAddress);
       let locationType = text(receiving.locationType);
+      const deliveryNote = text(receiving.deliveryNote);
       if (!recipientName || !recipientPhone || !code) throw new OutboxDispatchError('CHECKOUT_SNAPSHOT_INVALID');
       if ((!locality || !name || !address || !locationType) && cityId) {
         try {
@@ -201,6 +209,7 @@ export class StaffPaymentNotificationService {
         `${locker ? 'Еконтомат' : 'Офис на Еконт'}: ${name}`,
         `${locker ? 'Код на Еконтомата' : 'Код на офиса'}: ${code}`,
         `${locker ? 'Адрес на Еконтомата' : 'Адрес на офиса'}: ${address}`,
+        ...(deliveryNote ? [`Бележка за доставката: ${deliveryNote}`] : []),
         locker ? 'Подгответе пратката за доставка до посочения Еконтомат.'
           : 'Подгответе пратката за доставка до посочения офис на Еконт.',
       ];

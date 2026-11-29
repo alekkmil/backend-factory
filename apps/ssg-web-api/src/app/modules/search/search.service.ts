@@ -72,8 +72,13 @@ export class SearchService {
     try {
       return await this.prisma.$transaction(async (transaction) => {
         await validateSpecificationFilter(transaction, query.specification_filter);
-        const contains = query.q.replace(/[\\%_]/gu, '\\$&');
+        const ringQuery = query.locale === 'bg' && /^пръстени?$/iu.test(query.q)
+          ? 'пръстен'
+          : query.locale === 'en' && /^rings?$/iu.test(query.q) ? 'ring' : null;
+        const contains = (ringQuery ?? query.q).replace(/[\\%_]/gu, '\\$&');
         const specificationIds = await this.specificationProductIds(transaction, query);
+        const code = /^(?:SSG-)?[A-Za-z0-9]{6,32}$/i.test(query.q)
+          ? `SSG-${query.q.replace(/^SSG-/i, '')}` : null;
         const textMatch: Prisma.ProductRevisionWhereInput = {
           from_ProductTranslation_revisionId: { some: {
             locale: query.locale, OR: [
@@ -88,22 +93,61 @@ export class SearchService {
             currentRevisionIdRelation: { is: {
               state: 'published',
               from_ProductTranslation_revisionId: { some: { locale: query.locale } },
-              OR: [textMatch, { productId: { in: specificationIds.text } }],
+              OR: [
+                textMatch,
+                { productId: { in: specificationIds.text } },
+                ...(code ? [{ productIdRelation: { is: { ssgId: { equals: code, mode: 'insensitive' as const } } } }] : []),
+              ],
             } },
           };
         response.products.total = await transaction.product.count({ where });
         const offset = (query.product_page - 1) * query.page_size;
-        const matchingProducts = offset >= response.products.total ? [] :
-          await transaction.product.findMany({
-            where, select: { id: true }, orderBy: { id: 'asc' },
-            skip: offset, take: query.page_size,
+        let priorityIds: string[] = [];
+        if (ringQuery && offset < response.products.total) {
+          const named = await transaction.product.findMany({
+            where: { AND: [where, { currentRevisionIdRelation: { is: {
+              from_ProductTranslation_revisionId: { some: {
+                locale: query.locale, name: { contains: ringQuery, mode: 'insensitive' },
+              } },
+            } } }] },
+            select: { id: true, currentRevisionIdRelation: { select: {
+              from_ProductTranslation_revisionId: {
+                where: { locale: query.locale }, select: { name: true },
+              },
+            } } },
           });
+          const word = query.locale === 'bg'
+            ? /(?:^|[^\p{L}\p{N}])пръстен/iu
+            : /(?:^|[^\p{L}\p{N}])rings?(?=$|[^\p{L}\p{N}])/iu;
+          priorityIds = named.filter((product) =>
+            product.currentRevisionIdRelation?.from_ProductTranslation_revisionId
+              .some((translation) => translation.name !== null && word.test(translation.name)),
+          ).map((product) => product.id);
+        }
+        const priorityCount = priorityIds.length;
+        const matchingProducts = offset >= response.products.total ? [] : [
+          ...(offset < priorityCount ? await transaction.product.findMany({
+            where: { AND: [where, { id: { in: priorityIds } }] },
+            select: { id: true }, orderBy: { id: 'asc' }, skip: offset, take: query.page_size,
+          }) : []),
+        ];
+        if (offset < response.products.total && matchingProducts.length < query.page_size) {
+          matchingProducts.push(...await transaction.product.findMany({
+            where: { AND: [where, { id: { notIn: priorityIds } }] },
+            select: { id: true }, orderBy: { id: 'asc' },
+            skip: Math.max(0, offset - priorityCount), take: query.page_size - matchingProducts.length,
+          }));
+        }
         const candidates = await this.products.catalogCandidates(
           transaction,
           matchingProducts.map((product) => product.id),
           query.locale, null,
         );
-        response.products.items = candidates.map((candidate) => candidate.summary);
+        const byId = new Map(candidates.map((candidate) => [candidate.summary.id, candidate.summary]));
+        response.products.items = matchingProducts.flatMap((product) => {
+          const item = byId.get(product.id);
+          return item ? [item] : [];
+        });
         const content = await this.contentMatches(transaction, query);
         const start = (query.content_page - 1) * query.page_size;
         response.content = {
