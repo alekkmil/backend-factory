@@ -330,12 +330,29 @@ export class PaymentService {
     return fields;
   }
 
-  async verifyCallback(body: unknown): Promise<void> {
+  /** Records a signed BORICA callback and returns the order it belongs to. */
+  async verifyCallback(body: unknown): Promise<string> {
     const fields = this.verifiedFields(body);
     if (fields.TRTYPE !== '1') throw new BadRequestException({ code: 'PAYMENT_UNVERIFIED' });
     const attempt = await this.prisma.bankPaymentAttempt.findUnique({ where: { nonce: fields.NONCE } });
     if (!attempt) throw new BadRequestException({ code: 'PAYMENT_UNVERIFIED' });
     await this.recordOutcome(attempt.id, fields, 'callback', attempt.nonce, this.customerMessage(body));
+    return attempt.orderId;
+  }
+
+  /**
+   * Best-effort order for an unverifiable browser return (e.g. BORICA Back), used only to send the
+   * customer to the right result page. The NONCE is our own 128-bit random value, so it cannot be
+   * guessed; nothing is recorded and the result page still requires the customer's guest session.
+   */
+  async returnOrderId(input: unknown): Promise<string | null> {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
+    const nonce: unknown = Reflect.get(input, 'NONCE');
+    if (typeof nonce !== 'string' || !/^[0-9A-F]{32}$/.test(nonce)) return null;
+    const attempt = await this.prisma.bankPaymentAttempt.findUnique({
+      where: { nonce }, select: { orderId: true, order: { select: { sandbox: true } } },
+    });
+    return attempt && !attempt.order.sandbox ? attempt.orderId : null;
   }
 
   async verifyInquiry(attemptId: string, nonce: string, body: unknown): Promise<void> {
