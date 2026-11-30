@@ -6,6 +6,11 @@
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
+    { "key": "categoryOrderCategory", "value": "ring", "type": "string" },
+    { "key": "categoryOrderVersion", "value": "0", "type": "string" },
+    { "key": "categoryOrderReadCategory", "value": "", "type": "string" },
+    { "key": "categoryOrderCodes", "value": "[]", "type": "string" },
+    { "key": "categoryOrderRequestId", "value": "replace-with-fresh-unique-request-id", "type": "string" },
     {
       "key": "baseUrl",
       "value": "http://localhost:3001",
@@ -850,6 +855,80 @@
     {
       "name": "Admin catalogue",
       "item": [
+        {
+          "name": "Read category order",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.unset('categoryOrderReadCategory');",
+                  "if (pm.response.code === 200) {",
+                  "  const result = pm.response.json();",
+                  "  pm.collectionVariables.set('categoryOrderVersion', result.version);",
+                  "  pm.collectionVariables.set('categoryOrderReadCategory', result.category);",
+                  "  pm.collectionVariables.set('categoryOrderCodes', JSON.stringify(result.items.map(item => item.ssg_code)));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Origin", "value": "{{frontendOrigin}}" },
+              { "key": "X-Dev-Staff-Token", "value": "{{devStaffAuthToken}}" },
+              { "key": "X-CSRF-Token", "value": "{{devStaffCsrfToken}}" }
+            ],
+            "url": "{{baseUrl}}/api/admin/catalogue/category-orders/{{categoryOrderCategory}}",
+            "description": "Set categoryOrderCategory to an active jewellery_type code (e.g. ring, earrings, engagement_ring or wedding_band) or necklaces_and_pendants. The response includes the version and ordered SSG codes, BG/EN names, visibility and current type. The test script saves the version and codes for the replacement request. Requires staff authentication; for production replace X-Dev-Staff-Token with X-Prod-Staff-Token and use the production CSRF token."
+          },
+          "response": []
+        },
+        {
+          "name": "Replace category order",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.collectionVariables.get('categoryOrderReadCategory') !== pm.collectionVariables.get('categoryOrderCategory')) {",
+                  "  pm.execution.skipRequest();",
+                  "  throw new Error('Read this category order first.');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) pm.collectionVariables.set('categoryOrderVersion', pm.response.json().version);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Origin", "value": "{{frontendOrigin}}" },
+              { "key": "X-Dev-Staff-Token", "value": "{{devStaffAuthToken}}" },
+              { "key": "X-CSRF-Token", "value": "{{devStaffCsrfToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"request_id\": \"{{categoryOrderRequestId}}\",\n  \"expected_version\": {{categoryOrderVersion}},\n  \"product_codes\": {{categoryOrderCodes}}\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/admin/catalogue/category-orders/{{categoryOrderCategory}}",
+            "description": "Read the same category first. Paste a JSON array of public SSG codes into categoryOrderCodes in the exact desired order; [] clears the list. Set categoryOrderRequestId to a fresh unique value for each new replacement, retaining it and the exact payload on network retry. Re-read after a 409. Invalid codes report details.ssg_code and details.reason and leave the old list intact. Maximum 10,000 codes. For production use X-Prod-Staff-Token and the production CSRF token."
+          },
+          "response": []
+        },
         {
           "name": "List draft products",
           "request": {

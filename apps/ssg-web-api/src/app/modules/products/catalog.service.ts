@@ -13,7 +13,9 @@ import { PrismaService } from '../../database/prisma.service';
 import { fulfilmentContext } from './fulfilment-context';
 import type { CatalogQueryDto } from './catalog.dto';
 import { ProductReadService } from './product-read.service';
-import type { CatalogProductCandidate, ProductSummary } from './product-read.service';
+import { categoryTypes } from './catalog-category';
+import type { CatalogFilterCandidate, ProductSummary } from './product-read.service';
+import { timeStage, timeStageSync } from '../../common/logging/request-context';
 import {
   SPECIFICATION_GROUPS, specificationCodes, specificationFilterMatches,
   validateSpecificationFilter,
@@ -43,7 +45,7 @@ function increment(
   counts.set(key, (counts.get(key) ?? 0) + 1);
 }
 
-function byId(left: CatalogProductCandidate, right: CatalogProductCandidate): number {
+function byId(left: CatalogFilterCandidate, right: CatalogFilterCandidate): number {
   return left.summary.id < right.summary.id
     ? -1
     : left.summary.id > right.summary.id
@@ -74,22 +76,28 @@ export class CatalogService {
     ) {
       throw new BadRequestException();
     }
-    if (query.product_type === 'loose_stone' && query.jewellery_type) {
+    if (query.product_type === 'loose_stone' && (query.jewellery_type || query.category)) {
       throw new BadRequestException();
     }
 
     try {
       return await this.prisma.$transaction(
         async (transaction) => {
-          await this.validateDictionaryFilters(transaction, query);
-          await validateSpecificationFilter(transaction, query.specification_filter);
-          const selectionProductIds = query.selection_id
-            ? await this.selectionProducts(
-                transaction,
-                query.selection_id,
-                query.locale,
-              )
-            : null;
+          const category = query.category ?? query.jewellery_type;
+          const { types, selectionProductIds } = await timeStage('validate', async () => {
+            await this.validateDictionaryFilters(transaction, query);
+            await validateSpecificationFilter(transaction, query.specification_filter);
+            return {
+              types: category ? await categoryTypes(transaction, category) : null,
+              selectionProductIds: query.selection_id
+                ? await this.selectionProducts(
+                    transaction,
+                    query.selection_id,
+                    query.locale,
+                  )
+                : null,
+            };
+          });
           if (selectionProductIds && selectionProductIds.length === 0) {
             return this.emptyResponse(page, pageSize);
           }
@@ -100,11 +108,11 @@ export class CatalogService {
               some: { locale: query.locale },
             },
           };
-          if (query.jewellery_type) {
+          if (types) {
             revisionWhere.jewelleryTypeIdRelation = {
               is: {
                 group: 'jewellery_type',
-                code: query.jewellery_type,
+                code: { in: types },
                 active: true,
               },
             };
@@ -115,43 +123,74 @@ export class CatalogService {
           };
           if (query.product_type) {
             productWhere.productType = query.product_type;
-          } else if (query.jewellery_type) {
+          } else if (types) {
             productWhere.productType = 'jewellery';
           }
           if (selectionProductIds) {
             productWhere.id = { in: selectionProductIds };
           }
-          const products = await transaction.product.findMany({
-            where: productWhere,
-            orderBy: { id: 'asc' },
-            select: { id: true },
+          // Filter, price, sort and count over lean rows; build full cards
+          // (images, routes, names) only for the requested page.
+          const candidates = await timeStage('candidates', () =>
+            this.products.catalogFilterCandidates(
+              transaction,
+              productWhere,
+              query.locale,
+              context,
+            ),
+          );
+          const filtered = timeStageSync('filter_sort', () => {
+            const result = this.filterCandidates(candidates, query, context);
+            this.sortCandidates(result, query.sort ?? 'default');
+            return result;
           });
-          const candidates = await this.products.catalogCandidates(
-            transaction,
-            products.map((product) => product.id),
-            query.locale,
-            context,
-          );
-          const filtered = this.filterCandidates(
-            candidates,
-            query,
-            context,
-          );
-          this.sortCandidates(filtered, query.sort ?? 'default');
+          if (category && (query.sort ?? 'default') === 'default') {
+            const order = await timeStage('category_order', () => transaction.categoryOrderItem.findMany({
+              where: { category }, orderBy: { sortOrder: 'asc' }, select: { productId: true },
+            }));
+            const rank = new Map(order.map((item, index) => [item.productId, index]));
+            filtered.sort((left, right) => {
+              const leftRank = rank.get(left.summary.id);
+              const rightRank = rank.get(right.summary.id);
+              if (leftRank === undefined && rightRank === undefined) return byId(left, right);
+              if (leftRank === undefined) return 1;
+              if (rightRank === undefined) return -1;
+              return leftRank - rightRank;
+            });
+          }
           const total = filtered.length;
           if (total > 0 && page > Math.ceil(total / pageSize)) {
             throw new NotFoundException();
           }
           const start = (page - 1) * pageSize;
-          const items = filtered
+          const pageIds = filtered
             .slice(start, start + pageSize)
-            .map((candidate) => candidate.summary);
+            .map((candidate) => candidate.summary.id);
+          const cards = await timeStage('cards', () =>
+            this.products.catalogCandidates(
+              transaction,
+              pageIds,
+              query.locale,
+              context,
+            ),
+          );
+          const cardById = new Map(
+            cards.map((card) => [card.summary.id, card.summary]),
+          );
+          // Same snapshot and the same publication conditions, so every page id
+          // resolves to a card.
+          const items = pageIds.flatMap((id) => {
+            const card = cardById.get(id);
+            return card ? [card] : [];
+          });
           return {
             items,
             total,
             page,
             page_size: pageSize,
-            facets: await this.facets(transaction, filtered, query.locale),
+            facets: await timeStage('facets', () =>
+              this.facets(transaction, filtered, query.locale),
+            ),
           };
         },
         { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
@@ -243,10 +282,10 @@ export class CatalogService {
   }
 
   private filterCandidates(
-    candidates: CatalogProductCandidate[],
+    candidates: CatalogFilterCandidate[],
     query: CatalogQueryDto,
     context: FulfilmentContext,
-  ): CatalogProductCandidate[] {
+  ): CatalogFilterCandidate[] {
     const materialCodes = codeSet(query.material_codes);
     const gemstoneCodes = codeSet(query.gemstone_codes);
     const hasUnitFilter =
@@ -320,7 +359,7 @@ export class CatalogService {
   }
 
   private sortCandidates(
-    candidates: CatalogProductCandidate[],
+    candidates: CatalogFilterCandidate[],
     sort: 'default' | 'price_asc' | 'price_desc',
   ): void {
     candidates.sort((left, right) => {
@@ -347,7 +386,7 @@ export class CatalogService {
 
   private async facets(
     transaction: Prisma.TransactionClient,
-    candidates: CatalogProductCandidate[],
+    candidates: CatalogFilterCandidate[],
     locale: Locale,
   ): Promise<CatalogResponse['facets']> {
     if (candidates.length === 0) {
