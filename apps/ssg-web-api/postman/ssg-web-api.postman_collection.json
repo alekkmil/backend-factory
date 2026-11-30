@@ -125,6 +125,7 @@
     { "key": "orderRef", "value": "", "type": "string" },
     { "key": "orderNumber", "value": "", "type": "string" },
     { "key": "attemptRef", "value": "", "type": "string" },
+    { "key": "paymentRetryKey", "value": "", "type": "string" },
     { "key": "orderAccessRequestId", "value": "", "type": "string" },
     { "key": "grantToken", "value": "", "type": "string" }
   ],
@@ -194,7 +195,7 @@
     },
     {
       "name": "Checkout and payments",
-      "description": "Manual sequence: bootstrap Guest session, inspect eligible exact units, create ONE quote, review terms/totals, commit and initiate payment. Quotes do not reserve; a new committed order holds exact units for 10 minutes from createdAt if no bank attempt starts. Expired no-attempt holds are released by the worker; started, failed or unresolved bank attempts retain stock for reconciliation/manual review. Existing orders have no automatic backfill. Commit means explicit terms acceptance. Keep idempotency keys and payloads unchanged on retries; do not create a replacement while a bank attempt is unresolved. A proven expired order without an attempt requires a new quote, terms acceptance and new keys. Hosted-bank navigation must use the backend signed form in a browser. DEV must have the hold migration, worker and externally reachable BORICA BACKREF configured. Customer order emails use purchase SMTP and are not BCCed to MAIL_TO. Verified payments generate separate staff notifications through standard SMTP. Never export signed forms or access tokens. Browser requests use credentials:include and X-CSRF-Token.",
+      "description": "Manual sequence: bootstrap Guest session, inspect eligible exact units, create ONE quote, review terms/totals, commit and initiate payment. Quotes do not reserve; a new committed order holds exact units for 10 minutes from createdAt if no bank attempt starts. Expired no-attempt holds are released by the worker; unresolved, paid, failed or review-flagged bank attempts retain stock. When BORICA confirms cancellation or decline, the hold reopens for 10 minutes as the retry window on the SAME order (max 5 attempts); if no retry starts in time the worker releases the stock. Existing orders have no automatic backfill. Commit means explicit terms acceptance. Keep idempotency keys and payloads unchanged on retries; do not create a replacement while a bank attempt is unresolved. A retry is a new POST payment-attempts with a NEW Idempotency-Key, only when payment-result says retry.allowed (nextAction retry_payment). A proven expired order without an attempt requires a new quote, terms acceptance and new keys. Hosted-bank navigation must use the backend signed form in a browser. DEV must have the hold migration, worker and externally reachable BORICA BACKREF configured. Customer order emails use purchase SMTP and are not BCCed to MAIL_TO. Verified payments generate separate staff notifications through standard SMTP. Never export signed forms or access tokens. Browser requests use credentials:include and X-CSRF-Token.",
       "item": [
         {
           "name": "Inspect eligible exact units for Sofia pickup",
@@ -390,7 +391,7 @@
           "response": []
         },
         {
-          "name": "Initiate the one BORICA payment attempt",
+          "name": "Initiate first BORICA payment attempt",
           "event": [
             {
               "listen": "prerequest",
@@ -419,25 +420,382 @@
           "request": {
             "method": "POST",
             "header": [
-              { "key": "Origin", "value": "{{frontendOrigin}}" },
-              { "key": "X-CSRF-Token", "value": "{{guestCsrfToken}}" },
-              { "key": "Idempotency-Key", "value": "{{paymentKey}}" }
+              {
+                "key": "Origin",
+                "value": "{{frontendOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{guestCsrfToken}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{paymentKey}}"
+              }
             ],
             "url": "{{baseUrl}}/api/orders/{{orderRef}}/payment-attempts",
-            "description": "No body. First 201 returns attemptRef, outcome:pending, hold:{expiresAt,state:payment_pending}, nextAction:submit_bank_form and form {method:POST,url,fields}. Submit the signed form unchanged once; do not log/export it. 409 PAYMENT_HOLD_EXPIRED means no attempt may start for an expired hold. Existing/replayed attempts return the current result WITHOUT a form, even with a different key. A lost initial form requires recovery; do not create another order/attempt while outcome is unknown. Backend verifies callbacks and runs inquiries; do not fake callbacks."
+            "description": "No body. Idempotency-Key required (generate once per user intent, reuse it for double-clicks and network retries). 201 returns attemptRef, attemptNumber, maxAttempts, outcome:pending, paymentState:awaiting_bank, hold, nextAction:submit_bank_form and form {method:POST,url,fields}. Submit the signed form unchanged once; do not log/export it. A replay with the SAME key returns the same form again (201) while the bank has not responded and the attempt is under 10 minutes old; otherwise it returns the current payment-result body (200). A second request with a different key while an attempt is pending or paid returns the current payment-result (200, no form) and never starts a second attempt. 409 codes: PAYMENT_HOLD_EXPIRED, PAYMENT_RETRY_UNAVAILABLE (last attempt not a confirmed cancel/decline, or staff review), PAYMENT_RETRY_LIMIT_REACHED, QUOTE_CHANGED / ITEM_NOT_PURCHASABLE etc. from the fresh price and availability check, IDEMPOTENCY_CONFLICT. Backend verifies callbacks and runs inquiries; do not fake callbacks."
           },
-          "response": []
+          "response": [
+            {
+              "name": "201 signed bank form (example, not a real transaction)",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Origin",
+                    "value": "{{frontendOrigin}}"
+                  },
+                  {
+                    "key": "X-CSRF-Token",
+                    "value": "{{guestCsrfToken}}"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{paymentKey}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/api/orders/{{orderRef}}/payment-attempts",
+                "description": "No body. Idempotency-Key required (generate once per user intent, reuse it for double-clicks and network retries). 201 returns attemptRef, attemptNumber, maxAttempts, outcome:pending, paymentState:awaiting_bank, hold, nextAction:submit_bank_form and form {method:POST,url,fields}. Submit the signed form unchanged once; do not log/export it. A replay with the SAME key returns the same form again (201) while the bank has not responded and the attempt is under 10 minutes old; otherwise it returns the current payment-result body (200). A second request with a different key while an attempt is pending or paid returns the current payment-result (200, no form) and never starts a second attempt. 409 codes: PAYMENT_HOLD_EXPIRED, PAYMENT_RETRY_UNAVAILABLE (last attempt not a confirmed cancel/decline, or staff review), PAYMENT_RETRY_LIMIT_REACHED, QUOTE_CHANGED / ITEM_NOT_PURCHASABLE etc. from the fresh price and availability check, IDEMPOTENCY_CONFLICT. Backend verifies callbacks and runs inquiries; do not fake callbacks."
+              },
+              "status": "Created",
+              "code": 201,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"attemptRef\": \"3f0c6c43-6f0e-4b8a-9a64-2b1f0d6f7a11\",\n  \"attemptNumber\": 1,\n  \"maxAttempts\": 5,\n  \"outcome\": \"pending\",\n  \"paymentState\": \"awaiting_bank\",\n  \"nextAction\": \"submit_bank_form\",\n  \"hold\": {\n    \"expiresAt\": \"2026-12-01T09:20:00.000Z\",\n    \"state\": \"payment_pending\"\n  },\n  \"form\": {\n    \"method\": \"POST\",\n    \"url\": \"https://3dsgate-dev.borica.bg/cgi-bin/cgi_link\",\n    \"fields\": {\n      \"TERMINAL\": \"V1800001\",\n      \"TRTYPE\": \"1\",\n      \"AMOUNT\": \"120.00\",\n      \"CURRENCY\": \"EUR\",\n      \"ORDER\": \"000123\",\n      \"...\": \"other signed fields, submit unchanged\"\n    }\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Retry payment on the same order (after confirmed cancel/decline)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// A retry is a new user intent: always use a fresh key (reuse it only to resend THIS retry).",
+                  "pm.collectionVariables.set('paymentRetryKey', pm.variables.replaceIn('{{$guid}}'));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if ([200, 201].includes(pm.response.code)) {",
+                  "  const payment = pm.response.json();",
+                  "  if (payment.attemptRef) pm.collectionVariables.set('attemptRef', payment.attemptRef);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{frontendOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{guestCsrfToken}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{paymentRetryKey}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/orders/{{orderRef}}/payment-attempts",
+            "description": "Same endpoint as the first attempt. Allowed only when GET payment-result returns retry.allowed=true (nextAction retry_payment), i.e. BORICA confirmed the previous attempt as declined (immediately) or not completed (status inquiry more than 16 minutes after the attempt started), the retry window (hold.expiresAt) is open, fewer than 5 attempts were used and no staff review is flagged. The backend re-checks price and availability, keeps the order number, customer details and receiving method, and returns 201 with a fresh signed form for attemptNumber+1. While an attempt is pending/unknown or the order is paid it returns 200 with the current result (no form). Blocked retries return 409 PAYMENT_RETRY_UNAVAILABLE, PAYMENT_RETRY_LIMIT_REACHED, PAYMENT_HOLD_EXPIRED or a quote/availability code."
+          },
+          "response": [
+            {
+              "name": "201 fresh signed form for attempt 2 (example)",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Origin",
+                    "value": "{{frontendOrigin}}"
+                  },
+                  {
+                    "key": "X-CSRF-Token",
+                    "value": "{{guestCsrfToken}}"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{paymentRetryKey}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/api/orders/{{orderRef}}/payment-attempts",
+                "description": "Same endpoint as the first attempt. Allowed only when GET payment-result returns retry.allowed=true (nextAction retry_payment), i.e. BORICA confirmed the previous attempt as declined (immediately) or not completed (status inquiry more than 16 minutes after the attempt started), the retry window (hold.expiresAt) is open, fewer than 5 attempts were used and no staff review is flagged. The backend re-checks price and availability, keeps the order number, customer details and receiving method, and returns 201 with a fresh signed form for attemptNumber+1. While an attempt is pending/unknown or the order is paid it returns 200 with the current result (no form). Blocked retries return 409 PAYMENT_RETRY_UNAVAILABLE, PAYMENT_RETRY_LIMIT_REACHED, PAYMENT_HOLD_EXPIRED or a quote/availability code."
+              },
+              "status": "Created",
+              "code": 201,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"attemptRef\": \"9b2d1c55-0e2f-4c1d-8f6a-1c2b3d4e5f60\",\n  \"attemptNumber\": 2,\n  \"maxAttempts\": 5,\n  \"outcome\": \"pending\",\n  \"paymentState\": \"awaiting_bank\",\n  \"nextAction\": \"submit_bank_form\",\n  \"hold\": {\n    \"expiresAt\": \"2026-12-01T09:20:00.000Z\",\n    \"state\": \"payment_pending\"\n  },\n  \"form\": {\n    \"method\": \"POST\",\n    \"url\": \"https://3dsgate-dev.borica.bg/cgi-bin/cgi_link\",\n    \"fields\": {\n      \"TERMINAL\": \"V1800001\",\n      \"TRTYPE\": \"1\",\n      \"AMOUNT\": \"120.00\",\n      \"CURRENCY\": \"EUR\",\n      \"ORDER\": \"000124\",\n      \"...\": \"other signed fields, submit unchanged\"\n    }\n  }\n}"
+            },
+            {
+              "name": "409 retry limit reached",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Origin",
+                    "value": "{{frontendOrigin}}"
+                  },
+                  {
+                    "key": "X-CSRF-Token",
+                    "value": "{{guestCsrfToken}}"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{paymentRetryKey}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/api/orders/{{orderRef}}/payment-attempts",
+                "description": "Same endpoint as the first attempt. Allowed only when GET payment-result returns retry.allowed=true (nextAction retry_payment), i.e. BORICA confirmed the previous attempt as declined (immediately) or not completed (status inquiry more than 16 minutes after the attempt started), the retry window (hold.expiresAt) is open, fewer than 5 attempts were used and no staff review is flagged. The backend re-checks price and availability, keeps the order number, customer details and receiving method, and returns 201 with a fresh signed form for attemptNumber+1. While an attempt is pending/unknown or the order is paid it returns 200 with the current result (no form). Blocked retries return 409 PAYMENT_RETRY_UNAVAILABLE, PAYMENT_RETRY_LIMIT_REACHED, PAYMENT_HOLD_EXPIRED or a quote/availability code."
+              },
+              "status": "Conflict",
+              "code": 409,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"code\": \"PAYMENT_RETRY_LIMIT_REACHED\",\n  \"message_key\": \"errors.payment_retry_limit_reached\",\n  \"correlation_id\": \"…\"\n}"
+            },
+            {
+              "name": "409 retry unavailable (pending/failed/review)",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Origin",
+                    "value": "{{frontendOrigin}}"
+                  },
+                  {
+                    "key": "X-CSRF-Token",
+                    "value": "{{guestCsrfToken}}"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{paymentRetryKey}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/api/orders/{{orderRef}}/payment-attempts",
+                "description": "Same endpoint as the first attempt. Allowed only when GET payment-result returns retry.allowed=true (nextAction retry_payment), i.e. BORICA confirmed the previous attempt as declined (immediately) or not completed (status inquiry more than 16 minutes after the attempt started), the retry window (hold.expiresAt) is open, fewer than 5 attempts were used and no staff review is flagged. The backend re-checks price and availability, keeps the order number, customer details and receiving method, and returns 201 with a fresh signed form for attemptNumber+1. While an attempt is pending/unknown or the order is paid it returns 200 with the current result (no form). Blocked retries return 409 PAYMENT_RETRY_UNAVAILABLE, PAYMENT_RETRY_LIMIT_REACHED, PAYMENT_HOLD_EXPIRED or a quote/availability code."
+              },
+              "status": "Conflict",
+              "code": 409,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"code\": \"PAYMENT_RETRY_UNAVAILABLE\",\n  \"message_key\": \"errors.payment_retry_unavailable\",\n  \"correlation_id\": \"…\"\n}"
+            }
+          ]
         },
         {
           "name": "Read authoritative payment result",
           "request": {
             "method": "GET",
             "header": [
-              { "key": "Origin", "value": "{{frontendOrigin}}" },
-              { "key": "X-CSRF-Token", "value": "{{guestCsrfToken}}" }
+              {
+                "key": "Origin",
+                "value": "{{frontendOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{guestCsrfToken}}"
+              }
             ],
             "url": "{{baseUrl}}/api/orders/{{orderRef}}/payment-result",
-            "description": "200 returns attemptRef (nullable), outcome:pending|paid|failed, bankVerified, totalMinor, currency:EUR, hold:{expiresAt,state}, nextAction and verifiedPaidMinor only when paid. hold.state: active, expired, payment_pending, payment_verified, payment_failed, legacy. Active without an attempt gives back_to_review; expired without an attempt gives create_new_order; pending attempt gives check_result; verified paid gives view_order; failure/manual review gives contact_support. Deadline passing never releases an existing bank attempt. Browser redirects are not proof of payment. Optional customerMessage is unsigned untrusted text. No saved response here represents a real bank transaction."
+            "description": "Call on the BORICA return page (also after Back) and poll every 3-5 s while paymentState is awaiting_bank. If an attempt is unresolved, the backend first asks BORICA for its status (throttled, waits at most ~4 s); the browser return itself never proves cancellation, decline or payment. Per BORICA P-OM-41 §9.5.1 a Back/cancel (negative RC) can still turn into a payment within GUARDTIME, so it becomes 'cancelled' only after a status inquiry more than 16 minutes after the attempt started; until then the state is awaiting_bank. A signed issuer decline (ACTION 2) is final immediately. If customerMessage is present (BORICA CARDHOLDERINFO) the page MUST display it (P-OM-41 §3.2). 200 fields: orderNumber, attemptRef, attemptNumber, attemptsUsed, maxAttempts, outcome (pending|paid|cancelled|declined|failed), paymentState (not_started|awaiting_bank|paid|cancelled|declined|failed), messageKey (payment.awaiting_bank | payment.not_completed | payment.declined_retry | payment.declined | payment.paid | payment.failed | null), bankVerified, retry {allowed, reason: null|HOLD_EXPIRED|ATTEMPT_LIMIT_REACHED|REVIEW_REQUIRED, expiresAt}, hold {expiresAt, state}, totalMinor, currency, verifiedPaidMinor (paid only), optional unsigned customerMessage, nextAction. nextAction: back_to_review (no attempt, hold active), create_new_order (no retry possible), check_result (keep polling), retry_payment (show 'Complete payment'), view_order (paid), contact_support (staff review / legacy failure)."
+          },
+          "response": [
+            {
+              "name": "Awaiting bank (pending / unknown)",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Origin",
+                    "value": "{{frontendOrigin}}"
+                  },
+                  {
+                    "key": "X-CSRF-Token",
+                    "value": "{{guestCsrfToken}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/api/orders/{{orderRef}}/payment-result",
+                "description": "Call on the BORICA return page (also after Back) and poll every 3-5 s while paymentState is awaiting_bank. If an attempt is unresolved, the backend first asks BORICA for its status (throttled, waits at most ~4 s); the browser return itself never proves cancellation, decline or payment. Per BORICA P-OM-41 §9.5.1 a Back/cancel (negative RC) can still turn into a payment within GUARDTIME, so it becomes 'cancelled' only after a status inquiry more than 16 minutes after the attempt started; until then the state is awaiting_bank. A signed issuer decline (ACTION 2) is final immediately. If customerMessage is present (BORICA CARDHOLDERINFO) the page MUST display it (P-OM-41 §3.2). 200 fields: orderNumber, attemptRef, attemptNumber, attemptsUsed, maxAttempts, outcome (pending|paid|cancelled|declined|failed), paymentState (not_started|awaiting_bank|paid|cancelled|declined|failed), messageKey (payment.awaiting_bank | payment.not_completed | payment.declined_retry | payment.declined | payment.paid | payment.failed | null), bankVerified, retry {allowed, reason: null|HOLD_EXPIRED|ATTEMPT_LIMIT_REACHED|REVIEW_REQUIRED, expiresAt}, hold {expiresAt, state}, totalMinor, currency, verifiedPaidMinor (paid only), optional unsigned customerMessage, nextAction. nextAction: back_to_review (no attempt, hold active), create_new_order (no retry possible), check_result (keep polling), retry_payment (show 'Complete payment'), view_order (paid), contact_support (staff review / legacy failure)."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"orderNumber\": \"SSG-C42AE1865A0A8287E80210FC\",\n  \"attemptRef\": \"3f0c6c43-6f0e-4b8a-9a64-2b1f0d6f7a11\",\n  \"attemptNumber\": 1,\n  \"attemptsUsed\": 1,\n  \"maxAttempts\": 5,\n  \"totalMinor\": 12000,\n  \"currency\": \"EUR\",\n  \"outcome\": \"pending\",\n  \"paymentState\": \"awaiting_bank\",\n  \"messageKey\": \"payment.awaiting_bank\",\n  \"bankVerified\": false,\n  \"retry\": {\n    \"allowed\": false,\n    \"reason\": null,\n    \"expiresAt\": null\n  },\n  \"hold\": {\n    \"expiresAt\": \"2026-12-01T09:20:00.000Z\",\n    \"state\": \"payment_pending\"\n  },\n  \"nextAction\": \"check_result\"\n}"
+            },
+            {
+              "name": "Confirmed cancellation, retry allowed",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Origin",
+                    "value": "{{frontendOrigin}}"
+                  },
+                  {
+                    "key": "X-CSRF-Token",
+                    "value": "{{guestCsrfToken}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/api/orders/{{orderRef}}/payment-result",
+                "description": "Call on the BORICA return page (also after Back) and poll every 3-5 s while paymentState is awaiting_bank. If an attempt is unresolved, the backend first asks BORICA for its status (throttled, waits at most ~4 s); the browser return itself never proves cancellation, decline or payment. Per BORICA P-OM-41 §9.5.1 a Back/cancel (negative RC) can still turn into a payment within GUARDTIME, so it becomes 'cancelled' only after a status inquiry more than 16 minutes after the attempt started; until then the state is awaiting_bank. A signed issuer decline (ACTION 2) is final immediately. If customerMessage is present (BORICA CARDHOLDERINFO) the page MUST display it (P-OM-41 §3.2). 200 fields: orderNumber, attemptRef, attemptNumber, attemptsUsed, maxAttempts, outcome (pending|paid|cancelled|declined|failed), paymentState (not_started|awaiting_bank|paid|cancelled|declined|failed), messageKey (payment.awaiting_bank | payment.not_completed | payment.declined_retry | payment.declined | payment.paid | payment.failed | null), bankVerified, retry {allowed, reason: null|HOLD_EXPIRED|ATTEMPT_LIMIT_REACHED|REVIEW_REQUIRED, expiresAt}, hold {expiresAt, state}, totalMinor, currency, verifiedPaidMinor (paid only), optional unsigned customerMessage, nextAction. nextAction: back_to_review (no attempt, hold active), create_new_order (no retry possible), check_result (keep polling), retry_payment (show 'Complete payment'), view_order (paid), contact_support (staff review / legacy failure)."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"orderNumber\": \"SSG-C42AE1865A0A8287E80210FC\",\n  \"attemptRef\": \"3f0c6c43-6f0e-4b8a-9a64-2b1f0d6f7a11\",\n  \"attemptNumber\": 1,\n  \"attemptsUsed\": 1,\n  \"maxAttempts\": 5,\n  \"totalMinor\": 12000,\n  \"currency\": \"EUR\",\n  \"outcome\": \"cancelled\",\n  \"paymentState\": \"cancelled\",\n  \"messageKey\": \"payment.not_completed\",\n  \"bankVerified\": true,\n  \"retry\": {\n    \"allowed\": true,\n    \"reason\": null,\n    \"expiresAt\": \"2026-12-01T09:31:00.000Z\"\n  },\n  \"hold\": {\n    \"expiresAt\": \"2026-12-01T09:31:00.000Z\",\n    \"state\": \"active\"\n  },\n  \"nextAction\": \"retry_payment\"\n}"
+            },
+            {
+              "name": "Confirmed decline, retry allowed",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Origin",
+                    "value": "{{frontendOrigin}}"
+                  },
+                  {
+                    "key": "X-CSRF-Token",
+                    "value": "{{guestCsrfToken}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/api/orders/{{orderRef}}/payment-result",
+                "description": "Call on the BORICA return page (also after Back) and poll every 3-5 s while paymentState is awaiting_bank. If an attempt is unresolved, the backend first asks BORICA for its status (throttled, waits at most ~4 s); the browser return itself never proves cancellation, decline or payment. Per BORICA P-OM-41 §9.5.1 a Back/cancel (negative RC) can still turn into a payment within GUARDTIME, so it becomes 'cancelled' only after a status inquiry more than 16 minutes after the attempt started; until then the state is awaiting_bank. A signed issuer decline (ACTION 2) is final immediately. If customerMessage is present (BORICA CARDHOLDERINFO) the page MUST display it (P-OM-41 §3.2). 200 fields: orderNumber, attemptRef, attemptNumber, attemptsUsed, maxAttempts, outcome (pending|paid|cancelled|declined|failed), paymentState (not_started|awaiting_bank|paid|cancelled|declined|failed), messageKey (payment.awaiting_bank | payment.not_completed | payment.declined_retry | payment.declined | payment.paid | payment.failed | null), bankVerified, retry {allowed, reason: null|HOLD_EXPIRED|ATTEMPT_LIMIT_REACHED|REVIEW_REQUIRED, expiresAt}, hold {expiresAt, state}, totalMinor, currency, verifiedPaidMinor (paid only), optional unsigned customerMessage, nextAction. nextAction: back_to_review (no attempt, hold active), create_new_order (no retry possible), check_result (keep polling), retry_payment (show 'Complete payment'), view_order (paid), contact_support (staff review / legacy failure)."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"orderNumber\": \"SSG-C42AE1865A0A8287E80210FC\",\n  \"attemptRef\": \"3f0c6c43-6f0e-4b8a-9a64-2b1f0d6f7a11\",\n  \"attemptNumber\": 1,\n  \"attemptsUsed\": 1,\n  \"maxAttempts\": 5,\n  \"totalMinor\": 12000,\n  \"currency\": \"EUR\",\n  \"outcome\": \"declined\",\n  \"paymentState\": \"declined\",\n  \"messageKey\": \"payment.declined_retry\",\n  \"bankVerified\": true,\n  \"retry\": {\n    \"allowed\": true,\n    \"reason\": null,\n    \"expiresAt\": \"2026-12-01T09:31:00.000Z\"\n  },\n  \"hold\": {\n    \"expiresAt\": \"2026-12-01T09:31:00.000Z\",\n    \"state\": \"active\"\n  },\n  \"nextAction\": \"retry_payment\"\n}"
+            },
+            {
+              "name": "Confirmed decline, retry unavailable",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Origin",
+                    "value": "{{frontendOrigin}}"
+                  },
+                  {
+                    "key": "X-CSRF-Token",
+                    "value": "{{guestCsrfToken}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/api/orders/{{orderRef}}/payment-result",
+                "description": "Call on the BORICA return page (also after Back) and poll every 3-5 s while paymentState is awaiting_bank. If an attempt is unresolved, the backend first asks BORICA for its status (throttled, waits at most ~4 s); the browser return itself never proves cancellation, decline or payment. Per BORICA P-OM-41 §9.5.1 a Back/cancel (negative RC) can still turn into a payment within GUARDTIME, so it becomes 'cancelled' only after a status inquiry more than 16 minutes after the attempt started; until then the state is awaiting_bank. A signed issuer decline (ACTION 2) is final immediately. If customerMessage is present (BORICA CARDHOLDERINFO) the page MUST display it (P-OM-41 §3.2). 200 fields: orderNumber, attemptRef, attemptNumber, attemptsUsed, maxAttempts, outcome (pending|paid|cancelled|declined|failed), paymentState (not_started|awaiting_bank|paid|cancelled|declined|failed), messageKey (payment.awaiting_bank | payment.not_completed | payment.declined_retry | payment.declined | payment.paid | payment.failed | null), bankVerified, retry {allowed, reason: null|HOLD_EXPIRED|ATTEMPT_LIMIT_REACHED|REVIEW_REQUIRED, expiresAt}, hold {expiresAt, state}, totalMinor, currency, verifiedPaidMinor (paid only), optional unsigned customerMessage, nextAction. nextAction: back_to_review (no attempt, hold active), create_new_order (no retry possible), check_result (keep polling), retry_payment (show 'Complete payment'), view_order (paid), contact_support (staff review / legacy failure)."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"orderNumber\": \"SSG-C42AE1865A0A8287E80210FC\",\n  \"attemptRef\": \"3f0c6c43-6f0e-4b8a-9a64-2b1f0d6f7a11\",\n  \"attemptNumber\": 5,\n  \"attemptsUsed\": 5,\n  \"maxAttempts\": 5,\n  \"totalMinor\": 12000,\n  \"currency\": \"EUR\",\n  \"outcome\": \"declined\",\n  \"paymentState\": \"declined\",\n  \"messageKey\": \"payment.declined\",\n  \"bankVerified\": true,\n  \"retry\": {\n    \"allowed\": false,\n    \"reason\": \"ATTEMPT_LIMIT_REACHED\",\n    \"expiresAt\": null\n  },\n  \"hold\": {\n    \"expiresAt\": \"2026-12-01T09:20:00.000Z\",\n    \"state\": \"expired\"\n  },\n  \"nextAction\": \"create_new_order\"\n}"
+            },
+            {
+              "name": "Paid",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Origin",
+                    "value": "{{frontendOrigin}}"
+                  },
+                  {
+                    "key": "X-CSRF-Token",
+                    "value": "{{guestCsrfToken}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/api/orders/{{orderRef}}/payment-result",
+                "description": "Call on the BORICA return page (also after Back) and poll every 3-5 s while paymentState is awaiting_bank. If an attempt is unresolved, the backend first asks BORICA for its status (throttled, waits at most ~4 s); the browser return itself never proves cancellation, decline or payment. Per BORICA P-OM-41 §9.5.1 a Back/cancel (negative RC) can still turn into a payment within GUARDTIME, so it becomes 'cancelled' only after a status inquiry more than 16 minutes after the attempt started; until then the state is awaiting_bank. A signed issuer decline (ACTION 2) is final immediately. If customerMessage is present (BORICA CARDHOLDERINFO) the page MUST display it (P-OM-41 §3.2). 200 fields: orderNumber, attemptRef, attemptNumber, attemptsUsed, maxAttempts, outcome (pending|paid|cancelled|declined|failed), paymentState (not_started|awaiting_bank|paid|cancelled|declined|failed), messageKey (payment.awaiting_bank | payment.not_completed | payment.declined_retry | payment.declined | payment.paid | payment.failed | null), bankVerified, retry {allowed, reason: null|HOLD_EXPIRED|ATTEMPT_LIMIT_REACHED|REVIEW_REQUIRED, expiresAt}, hold {expiresAt, state}, totalMinor, currency, verifiedPaidMinor (paid only), optional unsigned customerMessage, nextAction. nextAction: back_to_review (no attempt, hold active), create_new_order (no retry possible), check_result (keep polling), retry_payment (show 'Complete payment'), view_order (paid), contact_support (staff review / legacy failure)."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"orderNumber\": \"SSG-C42AE1865A0A8287E80210FC\",\n  \"attemptRef\": \"3f0c6c43-6f0e-4b8a-9a64-2b1f0d6f7a11\",\n  \"attemptNumber\": 1,\n  \"attemptsUsed\": 1,\n  \"maxAttempts\": 5,\n  \"totalMinor\": 12000,\n  \"currency\": \"EUR\",\n  \"outcome\": \"paid\",\n  \"paymentState\": \"paid\",\n  \"messageKey\": \"payment.paid\",\n  \"bankVerified\": true,\n  \"retry\": {\n    \"allowed\": false,\n    \"reason\": null,\n    \"expiresAt\": null\n  },\n  \"hold\": {\n    \"expiresAt\": \"2026-12-01T09:20:00.000Z\",\n    \"state\": \"payment_verified\"\n  },\n  \"verifiedPaidMinor\": 12000,\n  \"nextAction\": \"view_order\"\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const result = pm.response.json();",
+                  "  if (result.attemptRef) pm.collectionVariables.set('attemptRef', result.attemptRef);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "BORICA browser return / Back (redirect only)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/payments/borica/callback",
+            "description": "What the customer's browser hits when returning from BORICA without a signed response. Always 303 to BORICA_BROWSER_RETURN_URL and carries no payment facts. POST callbacks from BORICA are verified; unverifiable ones are logged and also redirected (no JSON error page). Do not use this to simulate payment outcomes; open payment-result instead."
           },
           "response": []
         },

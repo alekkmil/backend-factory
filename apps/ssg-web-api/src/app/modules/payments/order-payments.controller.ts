@@ -12,6 +12,7 @@ import type { Request, Response } from 'express';
 import { GuestSessionService } from '../guest-session/guest-session.service';
 import { OrderAccessService } from '../checkout/order-access.service';
 import { PaymentService } from './payment.service';
+import { PaymentReconciliationService } from './payment-reconciliation.service';
 
 @Controller('orders/:orderRef')
 export class OrderPaymentsController {
@@ -19,6 +20,7 @@ export class OrderPaymentsController {
     private readonly guests: GuestSessionService,
     private readonly payments: PaymentService,
     private readonly access: OrderAccessService,
+    private readonly reconciliation: PaymentReconciliationService,
   ) {}
 
   @Get()
@@ -54,6 +56,9 @@ export class OrderPaymentsController {
   ) {
     response.setHeader('Cache-Control', 'private, no-store');
     const guestId = await this.authenticate(request);
+    // A browser return (incl. BORICA Back) proves nothing: ask the bank about an unresolved attempt.
+    const unresolved = await this.payments.unresolvedAttemptId(guestId, orderRef);
+    if (unresolved) await this.reconciliation.reconcileOnDemand(unresolved);
     return this.payments.result(guestId, orderRef);
   }
 

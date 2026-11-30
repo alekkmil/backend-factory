@@ -6,6 +6,12 @@ import { PrismaService } from '../../database/prisma.service';
 import { TransactionService } from '../../common/transactions/transaction.service';
 import { signBoricaInquiry } from './borica-signature';
 import { PaymentService } from './payment.service';
+import type { BankPaymentAttempt } from '../../../generated/prisma/client';
+
+/** Minimum spacing between customer-triggered status inquiries for one attempt. */
+const ON_DEMAND_MIN_INTERVAL_MS = 10 * 1000;
+/** How long payment-result waits for an on-demand inquiry before answering with the current state. */
+const ON_DEMAND_WAIT_MS = 4000;
 
 @Injectable()
 export class PaymentReconciliationService implements OnApplicationBootstrap, OnModuleDestroy {
@@ -92,6 +98,39 @@ export class PaymentReconciliationService implements OnApplicationBootstrap, OnM
       });
     });
     if (!attempt) return false;
+    return this.inquire(attempt);
+  }
+
+  /**
+   * Customer-triggered reconciliation (payment-result after a BORICA return). Takes the same
+   * lease as the worker, so it never runs concurrently with it for the same attempt, and is
+   * throttled per attempt. Waits briefly; a slow inquiry continues in the background.
+   */
+  async reconcileOnDemand(attemptId: string): Promise<void> {
+    const interval = this.config.getOrThrow<number>('PAYMENT_RECONCILE_INTERVAL_SECONDS') * 1000;
+    const timeout = this.config.getOrThrow<number>('BORICA_REQUEST_TIMEOUT_MS');
+    const now = new Date();
+    const leaseUntil = new Date(now.getTime() + timeout + interval);
+    const claimed = await this.prisma.bankPaymentAttempt.updateMany({
+      where: {
+        id: attemptId, outcome: 'pending', nextReconcileAt: { not: null },
+        OR: [{ reconcileLeaseUntil: null }, { reconcileLeaseUntil: { lte: now } }],
+        AND: [{ OR: [
+          { lastReconciledAt: null },
+          { lastReconciledAt: { lte: new Date(now.getTime() - ON_DEMAND_MIN_INTERVAL_MS) } },
+        ] }],
+      },
+      data: { reconcileLeaseUntil: leaseUntil, nextReconcileAt: new Date(now.getTime() + interval) },
+    });
+    if (claimed.count === 0) return;
+    const attempt = await this.prisma.bankPaymentAttempt.findUnique({ where: { id: attemptId } });
+    if (!attempt) return;
+    const work = this.inquire(attempt).catch(() => false);
+    await Promise.race([work, new Promise((resolve) => setTimeout(resolve, ON_DEMAND_WAIT_MS).unref())]);
+  }
+
+  private async inquire(attempt: BankPaymentAttempt): Promise<boolean> {
+    const timeout = this.config.getOrThrow<number>('BORICA_REQUEST_TIMEOUT_MS');
     try {
       // The bank retains inquiry data for 24 hours. An absent result is never permission to release stock.
       if (Date.now() - attempt.createdAt.getTime() >= 24 * 60 * 60 * 1000) {

@@ -15,7 +15,10 @@ import {
   CHECKOUT_QUOTE_INCLUDE, CheckoutValidationService, checkoutConflict,
 } from '../checkout/checkout-validation.service';
 import { boricaGatewayPublicKey, signBoricaPayment, verifyBoricaResponseSignature } from './borica-signature';
-import { paymentHold } from '../checkout/payment-hold';
+import {
+  effectiveAttempt, MAX_BANK_PAYMENT_ATTEMPTS, PAYMENT_HOLD_DURATION_MS, paymentHold, retryableOutcome,
+} from '../checkout/payment-hold';
+import type { BankPaymentOutcome } from '../../../generated/prisma/enums';
 
 const EVIDENCE_FIELDS = [
   'ACTION', 'RC', 'APPROVAL', 'TERMINAL', 'TRTYPE', 'AMOUNT', 'CURRENCY',
@@ -27,6 +30,46 @@ function object(value: Prisma.JsonValue): Prisma.JsonObject {
     throw checkoutConflict('QUOTE_CHANGED');
   }
   return value;
+}
+
+/** A signed form may be handed out again on a replayed request while the bank has not seen it. */
+const FORM_REPLAY_WINDOW_MS = 10 * 60 * 1000;
+/**
+ * BORICA P-OM-41 §9.5.1: negative RCs (incl. the browser Back case, e.g. -25) can still turn into a
+ * successful payment within GUARDTIME (15 min); only a status inquiry (TRTYPE=90) answered more
+ * than 16 minutes after the transaction is final. §4.2: -40 older than GUARDTIME = timed out.
+ */
+const NEGATIVE_FINAL_AFTER_MS = 16 * 60 * 1000;
+
+type RetryBlockReason = 'REVIEW_REQUIRED' | 'ATTEMPT_LIMIT_REACHED' | 'HOLD_EXPIRED';
+
+interface ResultOrder {
+  number: string;
+  total: Prisma.Decimal;
+  paymentHoldExpiresAt: Date | null;
+  paymentHoldExpiredAt: Date | null;
+  bankPaymentAttempts: {
+    id: string;
+    attemptNumber: number;
+    outcome: BankPaymentOutcome;
+    amount: Prisma.Decimal;
+    customerMessage: string | null;
+    manualReviewRequired: boolean;
+  }[];
+}
+
+function holdOpen(order: { paymentHoldExpiresAt: Date | null; paymentHoldExpiredAt: Date | null }): boolean {
+  return !order.paymentHoldExpiredAt &&
+    (order.paymentHoldExpiresAt === null || order.paymentHoldExpiresAt.getTime() > Date.now());
+}
+
+function retryBlock(order: Pick<ResultOrder, 'paymentHoldExpiresAt' | 'paymentHoldExpiredAt'> & {
+  bankPaymentAttempts: { manualReviewRequired: boolean }[];
+}): RetryBlockReason | null {
+  if (order.bankPaymentAttempts.some((attempt) => attempt.manualReviewRequired)) return 'REVIEW_REQUIRED';
+  if (order.bankPaymentAttempts.length >= MAX_BANK_PAYMENT_ATTEMPTS) return 'ATTEMPT_LIMIT_REACHED';
+  if (!holdOpen(order)) return 'HOLD_EXPIRED';
+  return null;
 }
 
 function holdDeadlineViolation(error: unknown): boolean {
@@ -69,12 +112,26 @@ export class PaymentService {
           });
           if (!order) throw new NotFoundException();
           await this.transactions.lockOrders(tx, [order.id]);
-          const prior = await tx.bankPaymentAttempt.findUnique({ where: { orderId } });
-          if (prior) return { status_code: 200, body: { attemptRef: prior.id } };
+          const attempts = await tx.bankPaymentAttempt.findMany({
+            where: { orderId }, orderBy: { attemptNumber: 'asc' },
+          });
+          const current = effectiveAttempt(attempts);
+          // Paid or still unresolved: never start another attempt (double-click / replay safe).
+          if (current && (current.outcome === 'paid' || current.outcome === 'pending')) {
+            return { status_code: 200, body: { attemptRef: current.id } };
+          }
+          if (current) {
+            // Retry only after the bank confirmed cancellation or decline.
+            if (!retryableOutcome(current.outcome)) throw checkoutConflict('PAYMENT_RETRY_UNAVAILABLE');
+            const blocked = retryBlock({ ...order, bankPaymentAttempts: attempts });
+            if (blocked === 'REVIEW_REQUIRED') throw checkoutConflict('PAYMENT_RETRY_UNAVAILABLE');
+            if (blocked === 'ATTEMPT_LIMIT_REACHED') throw checkoutConflict('PAYMENT_RETRY_LIMIT_REACHED');
+          }
           if (order.paymentHoldExpiredAt ||
             (order.paymentHoldExpiresAt && order.paymentHoldExpiresAt.getTime() <= Date.now())) {
             throw checkoutConflict('PAYMENT_HOLD_EXPIRED');
           }
+          // Fresh amount and availability check (reservations owned by this order count as available).
           await this.validation.validateQuote(tx, order.quoteIdRelation, order.id);
           const customer = object(order.customer);
           const cardholder = object(customer.cardholder ?? null);
@@ -133,7 +190,8 @@ export class PaymentService {
           }
           const attempt = await tx.bankPaymentAttempt.create({
             data: {
-              orderId: order.id, gatewaySequence: sequence, bankOrder, terminal, nonce,
+              orderId: order.id, attemptNumber: attempts.length + 1,
+              gatewaySequence: sequence, bankOrder, terminal, nonce,
               gatewayUrl: this.config.getOrThrow<string>('BORICA_GATEWAY_URL'),
               requestTimestamp: timestamp, formFields, amount: order.total, currency: 'EUR',
               nextReconcileAt: new Date(Date.now() +
@@ -154,41 +212,93 @@ export class PaymentService {
       }
       throw error;
     }
-    if (result.replayed || result.status_code !== 201) return this.result(guestId, orderId);
+    if (result.status_code !== 201) return this.result(guestId, orderId);
     const attempt = await this.prisma.bankPaymentAttempt.findFirst({
       where: { id: String(result.body.attemptRef), order: { id: orderId, guestId, sandbox: false } },
-      include: { order: { select: { paymentHoldExpiresAt: true, paymentHoldExpiredAt: true } } },
+      include: {
+        order: { select: { paymentHoldExpiresAt: true, paymentHoldExpiredAt: true } },
+        _count: { select: { events: true } },
+      },
     });
     if (!attempt) throw new Error('Committed payment attempt is unavailable');
-    if (attempt.outcome !== 'pending') return this.result(guestId, orderId);
+    // A replay of the creating request gets the same signed form back (same bank ORDER/NONCE,
+    // which BORICA accepts at most once) only while no bank response exists for it.
+    const reissuable = !result.replayed || (attempt._count.events === 0 &&
+      Date.now() - attempt.createdAt.getTime() < FORM_REPLAY_WINDOW_MS);
+    if (attempt.outcome !== 'pending' || !reissuable) return this.result(guestId, orderId);
     return {
-      attemptRef: attempt.id, outcome: 'pending', nextAction: 'submit_bank_form',
+      attemptRef: attempt.id, attemptNumber: attempt.attemptNumber, maxAttempts: MAX_BANK_PAYMENT_ATTEMPTS,
+      outcome: 'pending', paymentState: 'awaiting_bank', nextAction: 'submit_bank_form',
       hold: paymentHold(attempt.order.paymentHoldExpiresAt, attempt.order.paymentHoldExpiredAt, attempt),
       form: { method: 'POST', url: attempt.gatewayUrl, fields: object(attempt.formFields) },
     };
   }
 
+  /** The order's unresolved attempt, if any, so the caller can reconcile it with BORICA. */
+  async unresolvedAttemptId(guestId: string, orderId: string): Promise<string | null> {
+    const attempt = await this.prisma.bankPaymentAttempt.findFirst({
+      where: { orderId, outcome: 'pending', order: { guestId, sandbox: false } },
+      select: { id: true },
+    });
+    return attempt?.id ?? null;
+  }
+
   async result(guestId: string, orderId: string) {
     const order = await this.prisma.order.findFirst({
       where: { id: orderId, guestId, sandbox: false },
-      select: { total: true, bankPaymentAttempt: true, paymentHoldExpiresAt: true, paymentHoldExpiredAt: true },
+      select: {
+        number: true, total: true, paymentHoldExpiresAt: true, paymentHoldExpiredAt: true,
+        bankPaymentAttempts: {
+          select: {
+            id: true, attemptNumber: true, outcome: true, amount: true,
+            customerMessage: true, manualReviewRequired: true,
+          },
+        },
+      },
     });
     if (!order) throw new NotFoundException();
-    const attempt = order.bankPaymentAttempt;
+    return this.resultView(order);
+  }
+
+  private resultView(order: ResultOrder) {
+    const attempt = effectiveAttempt(order.bankPaymentAttempts);
+    const outcome = attempt?.outcome ?? 'pending';
+    const retryApplies = !!attempt && retryableOutcome(attempt.outcome);
+    const blocked = retryApplies ? retryBlock(order) : null;
+    const retry = {
+      allowed: retryApplies && blocked === null,
+      reason: blocked,
+      expiresAt: retryApplies && blocked === null ? order.paymentHoldExpiresAt?.toISOString() ?? null : null,
+    };
+    const paymentState = !attempt ? 'not_started' : outcome === 'pending' ? 'awaiting_bank' : outcome;
+    const messageKey = !attempt ? null
+      : outcome === 'pending' ? 'payment.awaiting_bank'
+        : outcome === 'cancelled' ? 'payment.not_completed'
+          : outcome === 'declined' ? (retry.allowed ? 'payment.declined_retry' : 'payment.declined')
+            : outcome === 'paid' ? 'payment.paid' : 'payment.failed';
+    const nextAction = outcome === 'paid' ? 'view_order'
+      : !attempt ? (holdOpen(order) ? 'back_to_review' : 'create_new_order')
+        : attempt.manualReviewRequired || outcome === 'failed' ? 'contact_support'
+          : outcome === 'pending' ? 'check_result'
+            : retry.allowed ? 'retry_payment'
+              : retry.reason === 'REVIEW_REQUIRED' ? 'contact_support' : 'create_new_order';
     return {
+      orderNumber: order.number,
       attemptRef: attempt?.id ?? null,
-      outcome: attempt?.outcome ?? 'pending',
-      bankVerified: attempt?.outcome === 'paid' || attempt?.outcome === 'failed',
+      attemptNumber: attempt?.attemptNumber ?? null,
+      attemptsUsed: order.bankPaymentAttempts.length,
+      maxAttempts: MAX_BANK_PAYMENT_ATTEMPTS,
+      outcome,
+      paymentState,
+      messageKey,
+      bankVerified: !!attempt && outcome !== 'pending',
+      retry,
       hold: paymentHold(order.paymentHoldExpiresAt, order.paymentHoldExpiredAt, attempt),
       ...(attempt?.customerMessage
         ? { customerMessage: attempt.customerMessage, customerMessageVerified: false } : {}),
       totalMinor: order.total.mul(100).toNumber(), currency: 'EUR',
       ...(attempt?.outcome === 'paid' ? { verifiedPaidMinor: attempt.amount.mul(100).toNumber() } : {}),
-      nextAction: attempt?.outcome === 'paid' ? 'view_order'
-        : !attempt ? (order.paymentHoldExpiredAt ||
-          (order.paymentHoldExpiresAt && order.paymentHoldExpiresAt.getTime() <= Date.now())
-          ? 'create_new_order' : 'back_to_review')
-          : attempt.outcome === 'failed' || attempt.manualReviewRequired ? 'contact_support' : 'check_result',
+      nextAction,
     };
   }
 
@@ -213,7 +323,8 @@ export class PaymentService {
     if (!/^[0-9A-F]{32}$/.test(fields.NONCE ?? '') ||
       !/^\d{6}$/.test(fields.ORDER ?? '') ||
       !/^\d{14}$/.test(fields.TIMESTAMP ?? '') ||
-      !/^[0-3]$/.test(fields.ACTION ?? '') || !/^(?:\d{2}|-\d{1,3})$/.test(fields.RC ?? '')) {
+      !/^(?:[0-3]|7|21)$/.test(fields.ACTION ?? '') ||
+      !/^(?:[0-9A-Z]{2}|-\d{1,3})$/.test(fields.RC ?? '')) {
       throw new BadRequestException({ code: 'PAYMENT_UNVERIFIED' });
     }
     return fields;
@@ -266,18 +377,27 @@ export class PaymentService {
       const matchingMoney = fields.AMOUNT === attempt.amount.toFixed(2) &&
         fields.CURRENCY === attempt.currency;
       if (paid && !matchingMoney) throw new BadRequestException({ code: 'PAYMENT_UNVERIFIED' });
+      // §4.2: a not-found inquiry answer has an empty AMOUNT and the default currency USD.
+      const consistentMoney = !fields.AMOUNT ||
+        (fields.AMOUNT === attempt.amount.toFixed(2) && fields.CURRENCY === attempt.currency);
       const now = new Date();
-      const positiveDecline = fields.ACTION === '2' && /^\d{2}$/.test(fields.RC) && fields.RC !== '00';
-      // Guide 9.5.1: negative outcomes become final only after a status inquiry beyond GUARDTIME + 1 minute.
-      const finalNegative = source === 'inquiry' && fields.RC.startsWith('-') &&
-        now.getTime() - attempt.createdAt.getTime() > 16 * 60 * 1000;
-      const failed = matchingMoney && (positiveDecline || finalNegative);
+      // §9.5.1: positive issuer codes other than 00 are final (ACTION 2). Soft decline (ACTION 21)
+      // is retried by APGW itself (§4.7) and duplicates (ACTION 1/7) say nothing about this attempt.
+      const declined = matchingMoney && fields.ACTION === '2' && /^[0-9A-Z]{2}$/.test(fields.RC) &&
+        fields.RC !== '00';
+      // Not completed (incl. Back/cancel): only a signed status inquiry beyond GUARDTIME + 1 min
+      // makes a negative RC final. The browser return or an early callback never does.
+      const cancelled = !declined && source === 'inquiry' && consistentMoney &&
+        fields.RC.startsWith('-') &&
+        now.getTime() - attempt.createdAt.getTime() > NEGATIVE_FINAL_AFTER_MS;
+      const finalOutcome = paid ? 'paid' : declined ? 'declined' : cancelled ? 'cancelled' : null;
       const evidence: Prisma.InputJsonObject = { ...fields };
       await tx.bankPaymentEvent.createMany({
         data: [{ attemptId, source, eventHash: hashIdempotencyPayload(evidence), evidence }],
         skipDuplicates: true,
       });
-      if (attempt.outcome === 'paid' || (attempt.outcome === 'failed' && !paid)) return;
+      // Duplicate / late callbacks: a final outcome only ever changes to a (late) verified payment.
+      if (attempt.outcome === 'paid' || (attempt.outcome !== 'pending' && !paid)) return;
       const stocks = await tx.stockItem.findMany({
         where: { id: { in: lines.map((line) => line.stockItemId) } },
       });
@@ -286,34 +406,57 @@ export class PaymentService {
         stock.reservationReference === line.reservationReference &&
         stock.locationCode === line.reservedLocation,
       ));
-      const late = paid && (attempt.outcome === 'failed' || conflict);
+      const otherPaid = paid ? await tx.bankPaymentAttempt.findFirst({
+        where: { orderId: attempt.orderId, outcome: 'paid', id: { not: attempt.id } },
+        select: { id: true },
+      }) : null;
+      const late = paid && (attempt.outcome !== 'pending' || conflict);
+      const duplicate = !!otherPaid;
+      const retryable = finalOutcome === 'declined' || finalOutcome === 'cancelled';
       await tx.bankPaymentAttempt.update({
         where: { id: attempt.id },
         data: {
-          ...(paid ? { outcome: 'paid', paidAt: now } : failed ? { outcome: 'failed' } : {}),
+          ...(paid ? { outcome: 'paid', paidAt: now } : finalOutcome ? { outcome: finalOutcome } : {}),
           ...(source === 'inquiry' ? { lastReconciledAt: now } : {}),
-          ...(paid || failed ? { nextReconcileAt: null, reconcileLeaseUntil: null } : {}),
-          manualReviewRequired: attempt.manualReviewRequired || late || failed,
+          ...(finalOutcome ? { nextReconcileAt: null, reconcileLeaseUntil: null }
+            // Unresolved browser return: ask the bank right away instead of waiting for the next slot.
+            : source === 'callback' ? { nextReconcileAt: now } : {}),
+          manualReviewRequired: attempt.manualReviewRequired || late || duplicate,
           ...(!attempt.customerMessage && customerMessage ? { customerMessage } : {}),
         },
       });
-      if (paid || failed) {
+      if (finalOutcome) {
+        // A confirmed cancel/decline reopens the reservation hold as the retry window, unless
+        // no further attempt is possible (then hold expiry releases the stock).
+        const reopenHold = retryable && attempt.order.paymentHoldExpiresAt !== null &&
+          !attempt.order.paymentHoldExpiredAt && attempt.attemptNumber < MAX_BANK_PAYMENT_ATTEMPTS;
+        const retryDeadline = new Date(Math.max(
+          attempt.order.paymentHoldExpiresAt?.getTime() ?? 0, now.getTime() + PAYMENT_HOLD_DURATION_MS,
+        ));
         await tx.order.update({
           where: { id: attempt.orderId },
           data: {
-            version: { increment: 1 }, attentionCodes: [...new Set([
+            version: { increment: 1 },
+            ...(reopenHold ? { paymentHoldExpiresAt: retryDeadline } : {}),
+            attentionCodes: [...new Set([
               ...attempt.order.attentionCodes,
               ...(late ? ['paid_stock_conflict_review_required'] : []),
-              ...(failed ? ['payment_failed_reservation_retained'] : []),
-            ])]
+              ...(duplicate ? ['duplicate_payment_review_required'] : []),
+            ])],
           },
         });
         await tx.auditEvent.createMany({
           data: [{
-            systemActor: 'borica', action: paid ? 'payment.verified' : 'payment.failed_verified',
+            systemActor: 'borica',
+            action: paid ? 'payment.verified'
+              : finalOutcome === 'declined' ? 'payment.declined_verified' : 'payment.cancelled_verified',
             subjectType: 'Order', subjectId: attempt.orderId,
-            eventKey: `bank-outcome:${attempt.id}:${paid ? 'paid' : 'failed'}`,
-            after: { bankVerified: true, staffReviewRequired: late || failed },
+            eventKey: `bank-outcome:${attempt.id}:${finalOutcome}`,
+            after: {
+              bankVerified: true, attemptNumber: attempt.attemptNumber,
+              staffReviewRequired: late || duplicate,
+              ...(reopenHold ? { retryWindowUntil: retryDeadline.toISOString() } : {}),
+            },
           }], skipDuplicates: true,
         });
       }
