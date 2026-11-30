@@ -803,7 +803,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/api/payments/borica/callback",
-            "description": "What the customer's browser hits when returning from BORICA without a signed response. Always 303 to BORICA_BROWSER_RETURN_URL and carries no payment facts. POST callbacks from BORICA are verified; unverifiable ones are logged and also redirected (no JSON error page). Do not use this to simulate payment outcomes; open payment-result instead."
+            "description": "What the customer's browser hits when returning from BORICA. Always 303 to BORICA_BROWSER_RETURN_URL?checkout=<orderRef> (e.g. /checkout/payment-result?checkout=b2f9bb89-...), carrying no payment facts. The order is taken from the verified callback, or for an unverifiable return (e.g. Back) from the NONCE BORICA echoes back; when it cannot be determined the parameter is omitted. The frontend reads ?checkout= and calls GET /api/orders/{checkout}/payment-result (guest session required). POST callbacks from BORICA are verified; unverifiable ones are logged and also redirected (no JSON error page). Do not use this to simulate payment outcomes."
           },
           "response": []
         },
