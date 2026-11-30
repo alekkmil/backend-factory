@@ -13,6 +13,7 @@ import { PrismaService } from '../../database/prisma.service';
 import { MediaStorageService } from '../../common/media-storage.service';
 import { MEDIA_SELECT, verifyCatalogueMedia } from './catalogue-media-verification';
 import { productPath } from '../../common/publication/product-path';
+import { assertNoRedirectRuleAt } from '../../common/publication/redirect.service';
 
 @Injectable()
 export class CataloguePublishService {
@@ -150,6 +151,8 @@ export class CataloguePublishService {
             if (owner && (owner.productId !== id || owner.locale !== locale || owner.state === 'gone')) {
               this.conflict('ROUTE_CONFLICT');
             }
+            // A path claimed by an imported redirect can't become a live page.
+            await assertNoRedirectRuleAt(transaction, path, locale);
             const changed = sharedChange || text.name !== old?.name || text.description !== old?.description ||
               text.seoTitle !== old?.seoTitle || text.seoDescription !== old?.seoDescription ||
               text.ogImageId !== old?.ogImageId;

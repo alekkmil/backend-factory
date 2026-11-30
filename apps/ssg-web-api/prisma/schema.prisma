@@ -348,6 +348,7 @@ model Product {
   from_ProductRelatedLink_relatedProductId ProductRelatedLink[] @relation("ProductRelatedLink_relatedProductId")
   from_RevisionSetProduct_relatedProductId RevisionSetProduct[] @relation("RevisionSetProduct_relatedProductId")
   categoryOrderItems                       CategoryOrderItem[]
+  redirectRules                            RedirectRule[]
 
   @@unique([ssgId])
   @@index([publicationStatus, productType])
@@ -572,6 +573,7 @@ model ContentRecord {
   from_ContentLink_ownerContentId   ContentLink[]        @relation("ContentLink_ownerContentId")
   from_ContentLink_targetContentId  ContentLink[]        @relation("ContentLink_targetContentId")
   from_Inquiry_contentId            Inquiry[]            @relation("Inquiry_contentId")
+  redirectRules                     RedirectRule[]
 
   @@unique([key])
   @@index([type, parentId])
@@ -592,6 +594,40 @@ model PublicRoute {
   @@unique([path])
   @@index([productId, locale])
   @@index([contentId, locale])
+}
+
+/// Approved permanent (301) redirect from a legacy/imported URL.
+/// The target points at an owner (product/content + locale) or a static route ID rather than a
+/// fixed path, so later URL changes of that page are followed automatically.
+model RedirectRule {
+  id              String             @id @default(uuid()) @db.Uuid
+  /// Decoded, NFC, no trailing slash, no query (see redirect-url.ts).
+  sourcePath      String             @db.VarChar(1000)
+  /// 'bg' | 'en' from ?sl= or the /bg|/en prefix, '*' when language-neutral (e.g. images).
+  sourceLang      String             @db.VarChar(2)
+  targetKind      RedirectTargetKind
+  targetLocale    Locale?
+  targetProductId String?            @db.Uuid
+  targetContentId String?            @db.Uuid
+  targetRouteId   String?            @db.VarChar(10)
+  /// Absolute media CDN URL (targetKind = media).
+  targetUrl       String?            @db.VarChar(2000)
+  sourceRef       String             @db.VarChar(2000)
+  importBatchId   String             @db.Uuid
+  createdById     String?            @db.Uuid
+  createdAt       DateTime           @default(now()) @db.Timestamptz(3)
+  targetProduct   Product?           @relation(fields: [targetProductId], references: [id], onDelete: Restrict)
+  targetContent   ContentRecord?     @relation(fields: [targetContentId], references: [id], onDelete: Restrict)
+
+  @@unique([sourcePath, sourceLang])
+  @@index([targetProductId])
+  @@index([targetContentId])
+}
+
+enum RedirectTargetKind {
+  route
+  registry
+  media
 }
 
 model BarcodeIdentity {
