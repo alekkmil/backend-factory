@@ -107,6 +107,52 @@ const PRODUCT_SELECT = {
 
 type ProductRow = Prisma.ProductGetPayload<{ select: typeof PRODUCT_SELECT }>;
 
+/**
+ * The minimum the catalogue needs to filter, price, sort and count facets.
+ * Images, descriptions, both translations and routes are only loaded for the
+ * cards on the requested page (see catalogCandidates).
+ */
+const CATALOG_FILTER_SELECT = {
+  id: true,
+  productType: true,
+  publicationStatus: true,
+  currentRevisionIdRelation: {
+    select: {
+      jewelleryTypeIdRelation: { select: { code: true } },
+      specifications: true,
+      salesMode: true,
+      priceVisibility: true,
+      modelPrice: true,
+      fulfilmentMethods: true,
+      deliveryScope: true,
+      deliveryLocalityIds: true,
+      pickupLocationCodes: true,
+      from_RevisionMaterial_revisionId: {
+        select: { materialIdRelation: { select: { code: true } } },
+      },
+      from_RevisionGemstone_revisionId: {
+        select: { gemstoneIdRelation: { select: { code: true } } },
+      },
+    },
+  },
+} satisfies Prisma.ProductSelect;
+
+type CatalogFilterRow = Prisma.ProductGetPayload<{
+  select: typeof CATALOG_FILTER_SELECT;
+}>;
+
+const STOCK_SELECT = {
+  id: true,
+  productId: true,
+  status: true,
+  locationCode: true,
+  price: true,
+  currency: true,
+  weightG: true,
+  stoneWeightCt: true,
+  dimensions: true,
+} satisfies Prisma.StockItemSelect;
+
 type MediaAssetRow = Pick<
   Prisma.MediaAssetGetPayload<Record<string, never>>,
   | "id"
@@ -213,6 +259,12 @@ export interface CatalogProductCandidate {
   jewelleryTypeCode: string | null;
   materialCodes: string[];
   gemstoneCodes: string[];
+}
+
+/** A catalogue candidate before card assembly: enough to filter, sort and count. */
+export interface CatalogFilterCandidate
+  extends Omit<CatalogProductCandidate, "summary"> {
+  summary: Pick<ProductSummary, "id" | "product_type" | "commercial_result">;
 }
 
 interface Derivative {
@@ -409,7 +461,7 @@ export function projectMedia(
   };
 }
 
-function commercialProduct(product: ProductRow): CommercialProductInput {
+function commercialProduct(product: CatalogFilterRow): CommercialProductInput {
   const revision = product.currentRevisionIdRelation;
   if (!revision) {
     throw new ServiceUnavailableException({
@@ -594,31 +646,8 @@ export class ProductReadService {
       return [];
     }
     const productIds = products.map((product) => product.id);
-    const stocks = await transaction.stockItem.findMany({
-      where: { productId: { in: productIds } },
-      orderBy: [{ locationCode: "asc" }, { id: "asc" }],
-      select: {
-        id: true,
-        productId: true,
-        status: true,
-        locationCode: true,
-        price: true,
-        currency: true,
-        weightG: true,
-        stoneWeightCt: true,
-        dimensions: true,
-      },
-    });
-    const settings = await transaction.shopSettings.findUnique({
-      where: { id: 1 },
-      select: {
-        ready: true,
-        currency: true,
-        allowedProductTypes: true,
-        allowedJewelleryTypeCodes: true,
-        maxOnlinePrice: true,
-      },
-    });
+    const stocksByProduct = await this.stocksByProduct(transaction, productIds);
+    const settingsInput = await this.commercialSettings(transaction);
     const routes = await transaction.publicRoute.findMany({
       where: {
         productId: { in: productIds },
@@ -639,12 +668,6 @@ export class ProductReadService {
       "MEDIA_CDN_BASE_URL",
       production,
     );
-    const stocksByProduct = new Map<string, StockRow[]>();
-    for (const stock of stocks) {
-      const current = stocksByProduct.get(stock.productId) ?? [];
-      current.push(stock);
-      stocksByProduct.set(stock.productId, current);
-    }
     const routesByProduct = new Map<string, Map<Locale, string>>();
     for (const route of routes) {
       if (route.productId === null) {
@@ -654,15 +677,6 @@ export class ProductReadService {
       current.set(route.locale, route.path);
       routesByProduct.set(route.productId, current);
     }
-    const settingsInput: CommercialSettingsInput | null = settings
-      ? {
-          ready: settings.ready,
-          currency: settings.currency,
-          allowedProductTypes: settings.allowedProductTypes,
-          allowedJewelleryTypeCodes: settings.allowedJewelleryTypeCodes,
-          maxOnlinePrice: settings.maxOnlinePrice,
-        }
-      : null;
 
     const candidates: CatalogProductCandidate[] = [];
     const specifications = new Map(
@@ -723,6 +737,139 @@ export class ProductReadService {
       });
     }
     return candidates;
+  }
+
+  /**
+   * Loads every published product matching `where` with only the fields needed
+   * to filter, price, sort and count facets. Card assembly (images, routes,
+   * names) is left to catalogCandidates for the products actually returned.
+   * Prices come from the same evaluator inputs as catalogCandidates, so sorting
+   * and price filters match the cards.
+   */
+  async catalogFilterCandidates(
+    transaction: Prisma.TransactionClient,
+    where: Prisma.ProductWhereInput,
+    locale: Locale,
+    context: FulfilmentContext,
+  ): Promise<CatalogFilterCandidate[]> {
+    const products = await transaction.product.findMany({
+      where: {
+        AND: [
+          where,
+          {
+            publicationStatus: "published",
+            currentRevisionIdRelation: {
+              is: {
+                state: "published",
+                from_ProductTranslation_revisionId: { some: { locale } },
+              },
+            },
+          },
+        ],
+      },
+      orderBy: { id: "asc" },
+      select: CATALOG_FILTER_SELECT,
+    });
+    if (products.length === 0) {
+      return [];
+    }
+    const stocksByProduct = await this.stocksByProduct(
+      transaction,
+      products.map((product) => product.id),
+    );
+    const settings = await this.commercialSettings(transaction);
+    const candidates: CatalogFilterCandidate[] = [];
+    for (const product of products) {
+      const revision = product.currentRevisionIdRelation;
+      if (!revision) {
+        continue;
+      }
+      const productStocks = stocksByProduct.get(product.id) ?? [];
+      const structured = readSpecifications(revision.specifications);
+      const codes = structured ? specificationCodes(structured) : [];
+      const commercial = commercialProduct(product);
+      const units = commercialUnits(productStocks);
+      candidates.push({
+        specifications: structured,
+        summary: {
+          id: product.id,
+          product_type: product.productType,
+          commercial_result: this.evaluator.evaluateProduct(
+            commercial,
+            units,
+            settings,
+            context,
+          ),
+        },
+        product: commercial,
+        settings,
+        units,
+        jewelleryTypeCode: revision.jewelleryTypeIdRelation?.code ?? null,
+        materialCodes: [
+          ...new Set([
+            ...revision.from_RevisionMaterial_revisionId.map(
+              (entry) => entry.materialIdRelation.code,
+            ),
+            ...codes
+              .filter((entry) => entry.group === "material")
+              .map((entry) => entry.code),
+          ]),
+        ],
+        gemstoneCodes: [
+          ...new Set([
+            ...revision.from_RevisionGemstone_revisionId.map(
+              (entry) => entry.gemstoneIdRelation.code,
+            ),
+            ...codes
+              .filter((entry) => entry.group === "gemstone")
+              .map((entry) => entry.code),
+          ]),
+        ],
+      });
+    }
+    return candidates;
+  }
+
+  private async stocksByProduct(
+    transaction: Prisma.TransactionClient,
+    productIds: string[],
+  ): Promise<Map<string, StockRow[]>> {
+    const stocks = await transaction.stockItem.findMany({
+      where: { productId: { in: productIds } },
+      orderBy: [{ locationCode: "asc" }, { id: "asc" }],
+      select: STOCK_SELECT,
+    });
+    const byProduct = new Map<string, StockRow[]>();
+    for (const stock of stocks) {
+      const current = byProduct.get(stock.productId) ?? [];
+      current.push(stock);
+      byProduct.set(stock.productId, current);
+    }
+    return byProduct;
+  }
+
+  private async commercialSettings(
+    transaction: Prisma.TransactionClient,
+  ): Promise<CommercialSettingsInput | null> {
+    const settings = await transaction.shopSettings.findUnique({
+      where: { id: 1 },
+      select: {
+        ready: true,
+        currency: true,
+        allowedProductTypes: true,
+        allowedJewelleryTypeCodes: true,
+        maxOnlinePrice: true,
+      },
+    });
+    return settings
+      ? {
+          ready: settings.ready,
+          currency: settings.currency,
+          allowedProductTypes: settings.allowedProductTypes,
+          allowedJewelleryTypeCodes: settings.allowedJewelleryTypeCodes,
+          maxOnlinePrice: settings.maxOnlinePrice,
+        }
+      : null;
   }
 
   async assertPublicationMedia(

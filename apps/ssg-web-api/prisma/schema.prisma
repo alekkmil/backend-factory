@@ -347,9 +347,28 @@ model Product {
   from_ProductRelatedLink_productId        ProductRelatedLink[] @relation("ProductRelatedLink_productId")
   from_ProductRelatedLink_relatedProductId ProductRelatedLink[] @relation("ProductRelatedLink_relatedProductId")
   from_RevisionSetProduct_relatedProductId RevisionSetProduct[] @relation("RevisionSetProduct_relatedProductId")
+  categoryOrderItems                       CategoryOrderItem[]
 
   @@unique([ssgId])
   @@index([publicationStatus, productType])
+}
+
+model CategoryOrder {
+  category String              @id @db.VarChar(80)
+  version  Int                 @default(0)
+  items    CategoryOrderItem[]
+}
+
+model CategoryOrderItem {
+  category  String        @db.VarChar(80)
+  productId String        @db.Uuid
+  sortOrder Int
+  order     CategoryOrder @relation(fields: [category], references: [category], onDelete: Cascade)
+  product   Product       @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@id([category, productId])
+  @@unique([category, sortOrder])
+  @@index([productId])
 }
 
 model MediaRelease {

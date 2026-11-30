@@ -96,6 +96,16 @@ export class ApiExceptionFilter implements ExceptionFilter {
         }
       }
     }
+    if (status === HttpStatus.BAD_REQUEST && body.code === 'CATEGORY_PRODUCT_INVALID' &&
+        details && typeof details === 'object' && !Array.isArray(details)) {
+      const entries = new Map(Object.entries(details));
+      const code = entries.get('ssg_code');
+      const reason = entries.get('reason');
+      if (typeof code === 'string' && code.length <= 40 && /^[^\p{C}<>]+$/u.test(code) &&
+          typeof reason === 'string' && ['duplicate', 'unknown', 'unpublished', 'different_category'].includes(reason)) {
+        body.details = { ssg_code: code, reason };
+      }
+    }
     response.status(status).json(body);
   }
 

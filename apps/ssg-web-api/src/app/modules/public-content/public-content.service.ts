@@ -22,6 +22,7 @@ import {
 } from '../products/product-read.service';
 import type { ProductSummary } from '../products/product-read.service';
 import { PrismaService } from '../../database/prisma.service';
+import { timeStage } from '../../common/logging/request-context';
 import { routeRegistry } from '../../common/publication/route-registry';
 import { hashIdempotencyPayload } from '../../common/transactions/transaction.service';
 import type {
@@ -439,7 +440,9 @@ export class PublicContentService {
       });
     }
     return this.read(async (transaction) => {
-      const eligible = await this.publicationRows(transaction, query.locale);
+      const eligible = await timeStage('publication_rows', () =>
+        this.publicationRows(transaction, query.locale),
+      );
       const metadata = new Map(
         eligible.map((row) => [row.id, this.publicationValues(row)]),
       );
@@ -496,7 +499,9 @@ export class PublicContentService {
 
   async publicationLanding(locale: Locale) {
     return this.read(async (transaction) => {
-      const rows = await this.publicationRows(transaction, locale);
+      const rows = await timeStage('publication_rows', () =>
+        this.publicationRows(transaction, locale),
+      );
       const metadata = new Map(
         rows.map((row) => [row.id, this.publicationValues(row)]),
       );
@@ -552,10 +557,14 @@ export class PublicContentService {
   private async publicationRows(
     transaction: ReadTransaction,
     locale: Locale,
+    options: { homeOnly?: boolean } = {},
   ): Promise<PublicationRow[]> {
     return transaction.contentRecord.findMany({
       where: {
         type: { in: ['article', 'case_study', 'press'] },
+        ...(options.homeOnly
+          ? { specialData: { path: ['show_on_home'], equals: true } }
+          : {}),
         from_ContentTranslation_contentId: {
           some: { locale, published: true },
         },
@@ -802,7 +811,9 @@ export class PublicContentService {
 
   async contentDetail(id: string, locale: Locale) {
     return this.read((transaction) =>
-      this.contentDetailInTransaction(transaction, id, locale),
+      timeStage('content_detail', () =>
+        this.contentDetailInTransaction(transaction, id, locale),
+      ),
     );
   }
 
@@ -874,7 +885,11 @@ export class PublicContentService {
         labelEn: true,
       },
     });
-    const storyRows = (await this.publicationRows(transaction, locale))
+    const storyRows = (
+      await timeStage('home_stories', () =>
+        this.publicationRows(transaction, locale, { homeOnly: true }),
+      )
+    )
       .filter((row) => this.publicationValues(row).showOnHome)
       .sort((left, right) => {
         const orderDifference =
@@ -911,9 +926,15 @@ export class PublicContentService {
           });
           if (!record) continue;
           if (key === 'stories' && this.isPublicationType(record.type)) continue;
+          // Home renders linked records as cards; their child navigation
+          // (e.g. every World archive entry) is never shown there.
           const detail = await this.atField(
             `links[${linkIndex}].target`,
-            () => this.contentDetailInTransaction(transaction, record.id, locale),
+            () => timeStage('home_records', () =>
+              this.contentDetailInTransaction(transaction, record.id, locale, {
+                children: false,
+              }),
+            ),
           );
           contentRecords.push(detail);
           if (label) resolved.push({ label, url: detail.url });
@@ -1514,6 +1535,7 @@ export class PublicContentService {
     transaction: ReadTransaction,
     id: string,
     locale: Locale,
+    options: { children?: boolean } = {},
   ) {
     const record = await transaction.contentRecord.findFirst({
       where: {
@@ -1594,41 +1616,17 @@ export class PublicContentService {
       record.authorId,
       locale,
     );
-    const children: ResolvedLink[] = [];
-    const childIds = new Set<string>();
-    for (const link of record.from_ContentLink_ownerContentId) {
-      if (link.slot !== 'children' || !link.targetContentId) continue;
-      const resolved = await this.resolveStoredLink(transaction, link, locale);
-      if (resolved?.kind === 'content') {
-        childIds.add(resolved.value.id);
-        children.push({
-          label:
-            (locale === 'bg' ? link.labelBg : link.labelEn) ??
-            resolved.value.title,
-          url: resolved.value.url,
-        });
-      }
-    }
-    const childRecords = await transaction.contentRecord.findMany({
-      where: {
-        parentId: record.id,
-        from_ContentTranslation_contentId: {
-          some: { locale, published: true },
-        },
-        from_PublicRoute_contentId: { some: { locale, state: 'current' } },
-      },
-      orderBy: [{ key: 'asc' }, { id: 'asc' }],
-      take: 100,
-      select: { id: true },
-    });
-    for (const child of childRecords) {
-      if (childIds.has(child.id)) continue;
-      const summary = await this.contentSummary(transaction, child.id, locale);
-      if (summary) {
-        childIds.add(child.id);
-        children.push({ label: summary.title, url: summary.url });
-      }
-    }
+    const children =
+      options.children === false
+        ? []
+        : await timeStage('children', () =>
+            this.childLinks(
+              transaction,
+              record.id,
+              record.from_ContentLink_ownerContentId,
+              locale,
+            ),
+          );
     const contentRelatedIds = record.from_ContentLink_ownerContentId
       .filter(
         (link) => link.slot === 'related_products' && link.targetProductId,
@@ -2335,6 +2333,148 @@ export class PublicContentService {
       return { kind: type };
     }
     return unavailable();
+  }
+
+  /**
+   * Explicit `children` links first, then up to 100 published child records.
+   * All summaries and their images are loaded in two batched lookups instead
+   * of one round trip per child.
+   */
+  private async childLinks(
+    transaction: ReadTransaction,
+    parentId: string,
+    links: {
+      slot: string;
+      targetContentId: string | null;
+      targetProductId: string | null;
+      targetStoreCode: LocationCode | null;
+      routeId: string | null;
+      externalUrl: string | null;
+      labelBg: string | null;
+      labelEn: string | null;
+    }[],
+    locale: Locale,
+  ): Promise<ResolvedLink[]> {
+    const explicit = links.filter(
+      (link) => link.slot === 'children' && link.targetContentId,
+    );
+    for (const link of explicit) {
+      const targets = [
+        link.targetContentId,
+        link.targetProductId,
+        link.targetStoreCode,
+        link.routeId,
+        link.externalUrl,
+      ].filter((target) => target !== null);
+      if (targets.length !== 1) unavailable();
+    }
+    const childRecords = await transaction.contentRecord.findMany({
+      where: {
+        parentId,
+        from_ContentTranslation_contentId: {
+          some: { locale, published: true },
+        },
+        from_PublicRoute_contentId: { some: { locale, state: 'current' } },
+      },
+      orderBy: [{ key: 'asc' }, { id: 'asc' }],
+      take: 100,
+      select: { id: true },
+    });
+    const summaries = await this.contentSummaries(
+      transaction,
+      [
+        ...explicit.flatMap((link) =>
+          link.targetContentId ? [link.targetContentId] : [],
+        ),
+        ...childRecords.map((child) => child.id),
+      ],
+      locale,
+    );
+    const children: ResolvedLink[] = [];
+    const childIds = new Set<string>();
+    for (const link of explicit) {
+      const summary = link.targetContentId
+        ? summaries.get(link.targetContentId)
+        : undefined;
+      if (!summary) continue;
+      childIds.add(summary.id);
+      children.push({
+        label: (locale === 'bg' ? link.labelBg : link.labelEn) ?? summary.title,
+        url: summary.url,
+      });
+    }
+    for (const child of childRecords) {
+      if (childIds.has(child.id)) continue;
+      const summary = summaries.get(child.id);
+      if (summary) {
+        childIds.add(child.id);
+        children.push({ label: summary.title, url: summary.url });
+      }
+    }
+    return children;
+  }
+
+  /** Batched equivalent of contentSummary for many ids. */
+  private async contentSummaries(
+    transaction: ReadTransaction,
+    ids: string[],
+    locale: Locale,
+  ): Promise<Map<string, ContentSummary>> {
+    const uniqueIds = [...new Set(ids)];
+    if (uniqueIds.length === 0) return new Map();
+    const records = await transaction.contentRecord.findMany({
+      where: {
+        id: { in: uniqueIds },
+        from_ContentTranslation_contentId: {
+          some: { locale, published: true },
+        },
+        from_PublicRoute_contentId: { some: { locale, state: 'current' } },
+      },
+      select: {
+        id: true,
+        type: true,
+        from_ContentTranslation_contentId: {
+          where: { locale, published: true },
+          select: { locale: true, title: true, intro: true, sections: true },
+        },
+        from_PublicRoute_contentId: {
+          where: { locale, state: 'current' },
+          select: { locale: true, path: true },
+        },
+      },
+    });
+    const imageIdByRecord = new Map<string, string | null>();
+    for (const record of records) {
+      const translation = record.from_ContentTranslation_contentId[0];
+      imageIdByRecord.set(
+        record.id,
+        translation ? this.firstImageId(translation.sections) : null,
+      );
+    }
+    const imageIds = [
+      ...new Set(
+        [...imageIdByRecord.values()].flatMap((imageId) =>
+          imageId ? [imageId] : [],
+        ),
+      ),
+    ];
+    const media = await this.mediaByIds(transaction, imageIds, locale);
+    const mediaById = new Map(media.map((item) => [item.id, item]));
+    const origin = this.siteOrigin();
+    return new Map(
+      records.map((record) => {
+        const imageId = imageIdByRecord.get(record.id);
+        return [
+          record.id,
+          contentSummaryFrom(
+            record,
+            locale,
+            origin,
+            imageId ? (mediaById.get(imageId) ?? null) : null,
+          ),
+        ];
+      }),
+    );
   }
 
   private async contentSummary(

@@ -555,7 +555,43 @@ dependencies fail explicitly rather than manufacturing available products.
 Batch lookup deduplicates IDs in first-occurrence order; unknown/hidden or
 untranslated IDs return `unavailable`, with no N+1 per-product database reads.
 
-Search example:
+#### Staff category ordering
+
+Staff use `GET /api/admin/catalogue/category-orders/:category` and
+`PUT /api/admin/catalogue/category-orders/:category` with the existing staff
+authentication. A category is an active `jewellery_type` dictionary code, or
+`necklaces_and_pendants` for the combined necklace and pendant page. `ring`
+means ordinary rings only; `engagement_ring` and `wedding_band` remain separate.
+The read returns `{category, version, items:[{ssg_code,name_bg,name_en,
+publication_status,jewellery_type}]}` in saved order; an unset list has version
+0. Replace it with:
+
+```json
+{
+  "request_id": "category-order-edit-unique-id",
+  "expected_version": 0,
+  "product_codes": ["SSG-EXAMPLE1", "SSG-EXAMPLE2"]
+}
+```
+
+Use the version just read and a fresh request ID for each edit; on a timeout,
+retry the identical request with the same ID. A stale version returns 409.
+Duplicate, unknown, unpublished/hidden or differently categorised products
+return 400 with `details.ssg_code` and `details.reason`; the old list is
+unchanged. An empty array restores ordinary ordering. Lists are limited to
+10,000 codes. Read again before editing, especially if a saved product has
+since become hidden or changed category.
+
+The public catalogue uses the shared order for `category=<category>` or the
+existing `jewellery_type=<type>` filter. Other active filters still apply.
+Explicit `sort=price_asc` or `price_desc` ignores the saved order. To replace a
+frontend merge of two responses, request one
+`GET /api/catalog?locale=bg&category=necklaces_and_pendants` (or `locale=en`)
+and render its paginated `items` in order. Subtype filtering can additionally
+use `jewellery_type=necklace` or `pendant`. The API is `no-store`; any separate
+storefront cache must refresh according to its own policy.
+
+#### Search
 
 ```http
 GET /api/search?locale=en&q=gold&product_page=1&content_page=1&page_size=24
