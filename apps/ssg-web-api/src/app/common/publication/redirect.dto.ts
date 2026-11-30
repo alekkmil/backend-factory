@@ -48,3 +48,33 @@ export class RedirectLookupQueryDto {
   @Length(1, 2000)
   url!: string;
 }
+
+export class RedirectSessionCreateDto {
+  @IsOptional()
+  @IsString()
+  @Length(1, 200)
+  label?: string;
+}
+
+/** One chunk of a large table: up to 5000 rows (or the same as CSV text with its header). */
+export class RedirectChunkDto {
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(5000)
+  @ValidateNested({ each: true })
+  @Type(() => RedirectRowDto)
+  rows?: RedirectRowDto[];
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2_000_000)
+  csv?: string;
+}
+
+export class RedirectSessionImportDto {
+  /** Default false: any invalid/conflicting row rejects the whole import (nothing saved). */
+  @IsOptional()
+  @IsBoolean()
+  skip_invalid?: boolean;
+}
