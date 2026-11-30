@@ -127,7 +127,12 @@
     { "key": "attemptRef", "value": "", "type": "string" },
     { "key": "paymentRetryKey", "value": "", "type": "string" },
     { "key": "orderAccessRequestId", "value": "", "type": "string" },
-    { "key": "grantToken", "value": "", "type": "string" }
+    { "key": "grantToken", "value": "", "type": "string" },
+    { "key": "redirectOldUrlBg", "value": "https://ssg.bg/bg/grivni/grivna-s-choveche/", "type": "string" },
+    { "key": "redirectNewUrlBg", "value": "https://ssg.bg/бижута/гривна-с-човече-от-сапфир-и-диаманти-SSG-2CE3DB37", "type": "string" },
+    { "key": "redirectOldUrlEn", "value": "https://ssg.bg/bg/grivni/grivna-s-choveche/?sl=en", "type": "string" },
+    { "key": "redirectNewUrlEn", "value": "https://ssg.bg/en/jewelry/sapphire-and-diamond-figure-bracelet-SSG-2CE3DB37", "type": "string" },
+    { "key": "redirectCsv", "value": "old_url,new_url,http_status\n", "type": "string" }
   ],
   "item": [
     {
@@ -1924,6 +1929,277 @@
             "description": "Requires the configured development staff token pair and allowed Origin; no database permission grant. New imports use data.products with units/materials/legacy_links nested in each product; all three arrays are required even when empty. Omit images and attach files separately after commit. Do not send ssg_id anywhere or sibling sheet arrays. Backend-generated SSG-XXXXXXXX IDs are returned in products in input order; retain them and batch_id for commit with version:null. Same actor/request_id/payload returns the same IDs; changed payload409. Existing staged batches remain committable. Preflight never creates products, publishes or activates stock."
           },
           "response": []
+        }
+      ]
+    },
+    {
+      "name": "Redirects",
+      "description": "Approved 301 redirects from the SSG migration table plus automatic aliases. Workflow: preview → fix issues → save → verify with the public lookup. Previous URLs are preserved automatically: when a product is published or a website page is saved with a new path, the old path (per locale, BG and EN separately) becomes a permanent alias that resolves straight to the latest URL; imported mappings that target the page follow too. A path claimed by an imported redirect cannot be published as a page (409 ROUTE_REDIRECT_CONFLICT), and a live page/alias path cannot be imported as a redirect source.",
+      "item": [
+        {
+          "name": "Preview one redirect",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{frontendOrigin}}"
+              },
+              {
+                "key": "X-Dev-Staff-Token",
+                "value": "{{devStaffAuthToken}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{devStaffCsrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/admin/redirects/preview",
+            "description": "Dry run for a single mapping (a one-element rows array); nothing is saved. Each row gets status new | unchanged (already saved, same target) | duplicate (same normalised source and target as an earlier row) | skipped (http_status is not 301) | invalid (code e.g. TARGET_NOT_FOUND, TARGET_NOT_PUBLISHED, TARGET_GONE, TARGET_MEDIA_NOT_APPROVED, TARGET_HOST_INVALID, SOURCE_HOST_INVALID, SOURCE_LANGUAGE_INVALID) | conflict (DUPLICATE_SOURCE_CONFLICT, EXISTING_MAPPING_DIFFERS, SOURCE_IS_LIVE_PAGE, SOURCE_IS_PAGE_ALIAS, REDIRECT_LOOP). Response: summary counts, issues (every non-new/unchanged row), items (first 200, items_truncated). Each item shows source {path, lang}, target {kind route|registry|media, locale, entity_type, entity_id, route_id, location} and warnings (LOCALE_MISMATCH). Source matching: the ?sl= language is read first (bg/en), otherwise /bg or /en prefix, otherwise language-neutral (*, e.g. /images/...); then the URL is decoded, NFC-normalised, trailing slash and all other query parameters (sort_by, layout, items_per_page, ...) dropped. Accepted source hosts: ssg.bg, www.ssg.bg, the PUBLIC_SITE_ORIGIN host, or a relative path. Targets: a same-site path (ssg.bg host or relative) that is a published product/content page or a previous URL of one (stored by owner + locale, so later URL changes are followed), a static site page from the route registry (categories, information and policy pages), an existing imported old URL (collapsed to its final destination), or an approved image on MEDIA_CDN_BASE_URL. Use targets published on the environment you import into.  Staff-only: X-Dev-Staff-Token + X-CSRF-Token from an allowed Origin (production: X-Prod-Staff-Token and the production CSRF token). Set baseUrl to the DEV API.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"rows\": [\n    {\n      \"old_url\": \"{{redirectOldUrlBg}}\",\n      \"new_url\": \"{{redirectNewUrlBg}}\",\n      \"http_status\": \"301\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Preview bracelet BG + ?sl=en batch",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{frontendOrigin}}"
+              },
+              {
+                "key": "X-Dev-Staff-Token",
+                "value": "{{devStaffAuthToken}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{devStaffCsrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/admin/redirects/preview",
+            "description": "DEV example from the SSG migration table: the same legacy path without and with ?sl=en must point to the Bulgarian and the English bracelet respectively (two distinct sources: lang bg and lang en). Expect both rows status new (or unchanged after saving) with target.location on the localized DEV URL. Each row gets status new | unchanged (already saved, same target) | duplicate (same normalised source and target as an earlier row) | skipped (http_status is not 301) | invalid (code e.g. TARGET_NOT_FOUND, TARGET_NOT_PUBLISHED, TARGET_GONE, TARGET_MEDIA_NOT_APPROVED, TARGET_HOST_INVALID, SOURCE_HOST_INVALID, SOURCE_LANGUAGE_INVALID) | conflict (DUPLICATE_SOURCE_CONFLICT, EXISTING_MAPPING_DIFFERS, SOURCE_IS_LIVE_PAGE, SOURCE_IS_PAGE_ALIAS, REDIRECT_LOOP). Response: summary counts, issues (every non-new/unchanged row), items (first 200, items_truncated). Each item shows source {path, lang}, target {kind route|registry|media, locale, entity_type, entity_id, route_id, location} and warnings (LOCALE_MISMATCH).  Staff-only: X-Dev-Staff-Token + X-CSRF-Token from an allowed Origin (production: X-Prod-Staff-Token and the production CSRF token). Set baseUrl to the DEV API.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"rows\": [\n    {\n      \"old_url\": \"{{redirectOldUrlBg}}\",\n      \"new_url\": \"{{redirectNewUrlBg}}\",\n      \"http_status\": \"301\"\n    },\n    {\n      \"old_url\": \"{{redirectOldUrlEn}}\",\n      \"new_url\": \"{{redirectNewUrlEn}}\",\n      \"http_status\": \"301\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Preview migration table (CSV)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{frontendOrigin}}"
+              },
+              {
+                "key": "X-Dev-Staff-Token",
+                "value": "{{devStaffAuthToken}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{devStaffCsrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/admin/redirects/preview",
+            "description": "Batch from the migration table as CSV text: header old_url,new_url,http_status (any column order, quoted fields, BOM allowed), up to 20000 rows. Paste the file content into the collection variable redirectCsv. Send either rows or csv, not both. Each row gets status new | unchanged (already saved, same target) | duplicate (same normalised source and target as an earlier row) | skipped (http_status is not 301) | invalid (code e.g. TARGET_NOT_FOUND, TARGET_NOT_PUBLISHED, TARGET_GONE, TARGET_MEDIA_NOT_APPROVED, TARGET_HOST_INVALID, SOURCE_HOST_INVALID, SOURCE_LANGUAGE_INVALID) | conflict (DUPLICATE_SOURCE_CONFLICT, EXISTING_MAPPING_DIFFERS, SOURCE_IS_LIVE_PAGE, SOURCE_IS_PAGE_ALIAS, REDIRECT_LOOP). Response: summary counts, issues (every non-new/unchanged row), items (first 200, items_truncated). Each item shows source {path, lang}, target {kind route|registry|media, locale, entity_type, entity_id, route_id, location} and warnings (LOCALE_MISMATCH).  Staff-only: X-Dev-Staff-Token + X-CSRF-Token from an allowed Origin (production: X-Prod-Staff-Token and the production CSRF token). Set baseUrl to the DEV API.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"csv\": \"{{redirectCsv}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Save bracelet redirects",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{frontendOrigin}}"
+              },
+              {
+                "key": "X-Dev-Staff-Token",
+                "value": "{{devStaffAuthToken}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{devStaffCsrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/admin/redirects/import",
+            "description": "Saves approved 301 rows. Safe to repeat: identical mappings are reported unchanged and never duplicated (unique per normalised source + language). Default skip_invalid=false: if any row is invalid or conflicting, 409 REDIRECT_IMPORT_REJECTED with summary and issues, and nothing is saved. 200 returns import_batch_id, created and the same report as preview. Each import writes an audit event (redirect_import). Staff-only: X-Dev-Staff-Token + X-CSRF-Token from an allowed Origin (production: X-Prod-Staff-Token and the production CSRF token). Set baseUrl to the DEV API.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"rows\": [\n    {\n      \"old_url\": \"{{redirectOldUrlBg}}\",\n      \"new_url\": \"{{redirectNewUrlBg}}\",\n      \"http_status\": \"301\"\n    },\n    {\n      \"old_url\": \"{{redirectOldUrlEn}}\",\n      \"new_url\": \"{{redirectNewUrlEn}}\",\n      \"http_status\": \"301\"\n    }\n  ],\n  \"skip_invalid\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Save migration table (CSV, skip invalid rows)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{frontendOrigin}}"
+              },
+              {
+                "key": "X-Dev-Staff-Token",
+                "value": "{{devStaffAuthToken}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{devStaffCsrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/admin/redirects/import",
+            "description": "Imports every valid approved 301 row from redirectCsv and reports (does not save) skipped, invalid and conflicting rows. Run the CSV preview first and review the issues. Re-running the same CSV creates nothing new (created: 0, rows unchanged). Staff-only: X-Dev-Staff-Token + X-CSRF-Token from an allowed Origin (production: X-Prod-Staff-Token and the production CSRF token). Set baseUrl to the DEV API.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"csv\": \"{{redirectCsv}}\",\n  \"skip_invalid\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Verify saved redirect (admin)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{frontendOrigin}}"
+              },
+              {
+                "key": "X-Dev-Staff-Token",
+                "value": "{{devStaffAuthToken}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{devStaffCsrfToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/admin/redirects?url={{redirectLookupEnEncoded}}",
+            "description": "Shows the stored mapping for an old URL (normalised source path + lang, target owner/route/media, import batch) and resolves_to: where it redirects today. 404 when no mapping exists for that source. Staff-only: X-Dev-Staff-Token + X-CSRF-Token from an allowed Origin (production: X-Prod-Staff-Token and the production CSRF token). Set baseUrl to the DEV API."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set('redirectLookupBgEncoded', encodeURIComponent(pm.variables.get('redirectOldUrlBg')));",
+                  "pm.variables.set('redirectLookupEnEncoded', encodeURIComponent(pm.variables.get('redirectOldUrlEn')));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Lookup old URL - Bulgarian (public)",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/redirects/lookup?url={{redirectLookupBgEncoded}}",
+            "description": "Public, no auth. Pass the requested path with its query (absolute ssg.bg URLs also accepted), URL-encoded. Returns 301 with Location = absolute current URL (single hop) for imported mappings and for any previous URL of a product/content page; 200 {status:200,url} for a live page; 410 for a gone route; 404 otherwise; 400 for malformed URLs. Expected here: 301 to the Bulgarian bracelet."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set('redirectLookupBgEncoded', encodeURIComponent(pm.variables.get('redirectOldUrlBg')));",
+                  "pm.variables.set('redirectLookupEnEncoded', encodeURIComponent(pm.variables.get('redirectOldUrlEn')));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Lookup old URL - English via ?sl=en (public)",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/redirects/lookup?url={{redirectLookupEnEncoded}}",
+            "description": "Same legacy path with ?sl=en. Expected: 301 with Location on the English bracelet. Previous URLs of a page (A and B after A→B→C) also answer 301 straight to C, and C answers 200."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set('redirectLookupBgEncoded', encodeURIComponent(pm.variables.get('redirectOldUrlBg')));",
+                  "pm.variables.set('redirectLookupEnEncoded', encodeURIComponent(pm.variables.get('redirectOldUrlEn')));"
+                ]
+              }
+            }
+          ]
         }
       ]
     }

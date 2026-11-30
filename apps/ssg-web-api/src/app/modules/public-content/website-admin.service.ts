@@ -13,6 +13,7 @@ import type {
   WebsiteContentDto, WebsiteLinkDto, WebsitePolicyDto, WebsiteSettingsDto,
   WebsiteStoreDto, WebsiteWriteDto,
 } from './website-admin.dto';
+import { assertNoRedirectRuleAt } from '../../common/publication/redirect.service';
 
 function jsonValue(value: unknown): value is Prisma.JsonValue {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return true;
@@ -237,12 +238,33 @@ export class WebsiteAdminService {
         const current = await tx.publicRoute.findFirst({
           where: { contentId: record.id, locale: translation.locale, state: 'current' },
         });
-        if (current && current.path !== path) conflict('ROUTE_CHANGE_REQUIRES_MIGRATION');
+        // Only this page's own previous URL (same locale) may be taken back; never another page's.
         if (owner && (owner.contentId !== record.id || owner.locale !== translation.locale ||
-            owner.state !== 'current')) conflict('ROUTE_CONFLICT');
-        if (!owner) await tx.publicRoute.create({
-          data: { path, locale: translation.locale, contentId: record.id, state: 'current', changedAt: now },
-        });
+            owner.state === 'gone')) conflict('ROUTE_CONFLICT');
+        await assertNoRedirectRuleAt(tx, path, translation.locale);
+        const wasPublished = previousTranslations
+          .find(item => item.locale === translation.locale)?.hasBeenPublished === true;
+        if (current && current.path !== path && !owner && !wasPublished) {
+          // Never public in this locale: nothing to preserve, just move the route.
+          await tx.publicRoute.update({ where: { id: current.id }, data: { path, changedAt: now } });
+        } else {
+          if (current && current.path !== path) {
+            // Previously published URL becomes a permanent alias of this page in this locale.
+            // Aliases always resolve to the page's current route, so A→B→C sends A and B to C.
+            await tx.publicRoute.update({
+              where: { id: current.id }, data: { state: 'redirect', changedAt: now },
+            });
+          }
+          if (!owner) {
+            await tx.publicRoute.create({
+              data: { path, locale: translation.locale, contentId: record.id, state: 'current', changedAt: now },
+            });
+          } else if (owner.state === 'redirect') {
+            await tx.publicRoute.update({
+              where: { id: owner.id }, data: { state: 'current', changedAt: now },
+            });
+          }
+        }
         const translated = {
           published: translation.published, title: translation.title, intro: translation.intro,
           sections: translation.sections, seoTitle: translation.seo_title,
