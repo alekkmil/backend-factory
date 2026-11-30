@@ -14,6 +14,7 @@ import {
   IsUUID,
   Length,
   Matches,
+  MaxLength,
   ValidateIf,
   ValidateNested,
 } from 'class-validator';
@@ -21,6 +22,12 @@ import { Locale } from '../../../generated/prisma/enums';
 import { normalizeText } from '../enquiries/enquiry.dto';
 
 const PLAIN_TEXT = /^[^\p{C}<>]+$/u;
+
+function normalizeCheckoutPhone(value: unknown): unknown {
+  const phone = normalizeText(value);
+  return typeof phone === 'string' && /^0\d{8,9}$/.test(phone)
+    ? `+359${phone.slice(1)}` : phone;
+}
 
 export class CheckoutItemDto {
   @IsUUID()
@@ -49,7 +56,7 @@ export class CheckoutContactDto {
   @Length(1, 320)
   email!: string;
 
-  @Transform(({ value }) => normalizeText(value))
+  @Transform(({ value }) => normalizeCheckoutPhone(value))
   @IsPhoneNumber()
   @Length(3, 40)
   phone!: string;
@@ -89,7 +96,7 @@ export class CheckoutReceivingDto {
   recipientName?: string;
 
   @ValidateIf((object: CheckoutReceivingDto) => object.method !== 'store_pickup')
-  @Transform(({ value }) => normalizeText(value))
+  @Transform(({ value }) => normalizeCheckoutPhone(value))
   @IsPhoneNumber()
   @Length(3, 40)
   phone?: string;
@@ -108,6 +115,20 @@ export class CheckoutReceivingDto {
   @Matches(PLAIN_TEXT)
   address?: string;
 
+  @ValidateIf((_, value: unknown) => value !== undefined && value !== '')
+  @Transform(({ value }) => normalizeText(value))
+  @IsString()
+  @MaxLength(20)
+  @Matches(PLAIN_TEXT)
+  postalCode?: string;
+
+  @ValidateIf((_, value: unknown) => value !== undefined && value !== '')
+  @Transform(({ value }) => normalizeText(value))
+  @IsString()
+  @MaxLength(300)
+  @Matches(PLAIN_TEXT)
+  addressSupplement?: string;
+
   @ValidateIf((object: CheckoutReceivingDto) => object.method === 'econt_office')
   @IsString()
   @Matches(/^[1-9]\d{0,8}$/)
@@ -117,6 +138,13 @@ export class CheckoutReceivingDto {
   @IsString()
   @Matches(/^[A-Za-z0-9@._-]{1,80}$/)
   officeCode?: string;
+
+  @ValidateIf((_, value: unknown) => value !== undefined && value !== '')
+  @Transform(({ value }) => normalizeText(value))
+  @IsString()
+  @MaxLength(1000)
+  @Matches(PLAIN_TEXT)
+  deliveryNote?: string;
 }
 
 export class CreateCheckoutQuoteDto {

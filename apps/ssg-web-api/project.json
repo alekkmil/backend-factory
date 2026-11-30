@@ -5,6 +5,17 @@
   "projectType": "application",
   "tags": [],
   "targets": {
+    "test": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "{workspaceRoot}",
+        "commands": [
+          "tsc -p apps/ssg-web-api/tsconfig.spec.json",
+          "node --test \"dist/out-tsc/ssg-web-api-spec/**/*.spec.js\""
+        ],
+        "parallel": false
+      }
+    },
     "build": {
       "dependsOn": [
         "^build",

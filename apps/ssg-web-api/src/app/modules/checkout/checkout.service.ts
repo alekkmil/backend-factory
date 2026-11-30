@@ -43,12 +43,15 @@ export class CheckoutService {
     const receiving = input.receiving;
     if (
       (receiving.method === 'store_pickup' &&
-        [receiving.recipientName, receiving.phone, receiving.locality,
-          receiving.address, receiving.cityId, receiving.officeCode].some((value) => value !== undefined)) ||
+        ([receiving.recipientName, receiving.phone, receiving.locality,
+          receiving.address, receiving.cityId, receiving.officeCode]
+          .some((value) => value !== undefined) || Boolean(receiving.deliveryNote) ||
+          Boolean(receiving.postalCode) || Boolean(receiving.addressSupplement))) ||
       (receiving.method === 'econt_address' &&
         [receiving.cityId, receiving.officeCode].some((value) => value !== undefined)) ||
       (receiving.method === 'econt_office' &&
-        [receiving.address, receiving.locality].some((value) => value !== undefined))
+        ([receiving.address, receiving.locality].some((value) => value !== undefined) ||
+          Boolean(receiving.postalCode) || Boolean(receiving.addressSupplement)))
     ) {
       throw new BadRequestException({
         code: 'FIELD_INVALID',
@@ -205,10 +208,14 @@ export class CheckoutService {
             recipientName: receiving.recipientName,
             phone: receiving.phone,
             locality: office?.locality ?? receiving.locality,
+            ...(receiving.deliveryNote ? { deliveryNote: receiving.deliveryNote } : {}),
             ...(receiving.method === 'econt_address'
-              ? { address: receiving.address }
+              ? { address: receiving.address,
+                  ...(receiving.postalCode ? { postalCode: receiving.postalCode } : {}),
+                  ...(receiving.addressSupplement ? { addressSupplement: receiving.addressSupplement } : {}) }
               : { office: office?.name, officeAddress: office?.address,
-                  cityId: office?.cityId, officeId: office?.id, officeCode: office?.code }),
+                  cityId: office?.cityId, officeId: office?.id, officeCode: office?.code,
+                  locationType: office?.locationType }),
           };
       const expiresAt = new Date(Date.now() + ttlSeconds * 1000);
       const total = new Prisma.Decimal(totalMinor.toString()).dividedBy(100);

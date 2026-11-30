@@ -7,12 +7,13 @@ import { Prisma } from '../../../generated/prisma/client';
 import { OutboxService } from '../../common/outbox/outbox.service';
 import { hashIdempotencyPayload, TransactionService } from '../../common/transactions/transaction.service';
 import { ProductReadService } from '../products/product-read.service';
-import { CatalogueAdminService, catalogueSlugPreview } from './catalogue-admin.service';
+import { CatalogueAdminService, cataloguePublicationSlug } from './catalogue-admin.service';
 import { CataloguePublishDto } from './catalogue-admin.dto';
 import { PrismaService } from '../../database/prisma.service';
 import { MediaStorageService } from '../../common/media-storage.service';
 import { MEDIA_SELECT, verifyCatalogueMedia } from './catalogue-media-verification';
 import { productPath } from '../../common/publication/product-path';
+import { assertNoRedirectRuleAt } from '../../common/publication/redirect.service';
 
 @Injectable()
 export class CataloguePublishService {
@@ -142,14 +143,16 @@ export class CataloguePublishService {
             ? await this.changedRevision(transaction, live.id, revision.id) : true;
           for (const locale of ['bg', 'en'] as const) {
             const text = revision.from_ProductTranslation_revisionId.find((row) => row.locale === locale);
-            const slug = catalogueSlugPreview(text?.name ?? null, locale);
+            const old = oldTranslations.find((row) => row.locale === locale);
+            const slug = cataloguePublicationSlug(text?.name ?? null, locale, old);
             if (!text || !slug) throw new BadRequestException();
             const path = productPath(slug, product.productType, locale, product.ssgId);
             const owner = await transaction.publicRoute.findUnique({ where: { path } });
             if (owner && (owner.productId !== id || owner.locale !== locale || owner.state === 'gone')) {
               this.conflict('ROUTE_CONFLICT');
             }
-            const old = oldTranslations.find((row) => row.locale === locale);
+            // A path claimed by an imported redirect can't become a live page.
+            await assertNoRedirectRuleAt(transaction, path, locale);
             const changed = sharedChange || text.name !== old?.name || text.description !== old?.description ||
               text.seoTitle !== old?.seoTitle || text.seoDescription !== old?.seoDescription ||
               text.ogImageId !== old?.ogImageId;
@@ -263,6 +266,9 @@ export class CataloguePublishService {
       },
       from_RevisionImage_revisionId: {
         orderBy: { sortOrder: 'asc' as const }, select: { assetId: true, sortOrder: true },
+      },
+      from_RevisionSetProduct_revisionId: {
+        orderBy: { sortOrder: 'asc' as const }, select: { relatedProductId: true, sortOrder: true },
       },
     } satisfies Prisma.ProductRevisionSelect;
     const before = await transaction.productRevision.findUniqueOrThrow({ where: { id: oldId }, select });

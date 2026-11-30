@@ -12,12 +12,15 @@ import { MediaStorageService } from '../../common/media-storage.service';
 import { CatalogueDraftService } from './catalogue-draft.service';
 import { CatalogueVisibilityService } from './catalogue-visibility.service';
 import { CatalogueMediaRegistrationService } from './catalogue-media-registration.service';
+import { CategoryOrderController } from './category-order.controller';
+import { CategoryOrderService } from './category-order.service';
 
 @Module({
   imports: [PrismaModule, TransactionModule, OutboxModule, ProductReadModule],
-  controllers: [CatalogueAdminController],
+  controllers: [CategoryOrderController, CatalogueAdminController],
   providers: [
     CatalogueAdminService,
+    CategoryOrderService,
     CataloguePublishService,
     CatalogueMediaService,
     MediaStorageService,

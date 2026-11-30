@@ -2,10 +2,15 @@
   "info": {
     "_postman_id": "c70e9263-113e-44d2-8b14-bd9a1f1960f8",
     "name": "SSG Web API - Implemented Endpoints",
-    "description": "Implemented public catalogue/product endpoints, search, guest enquiries, verified BORICA checkout, one-order access, admin catalogue and website editing, and catalogue imports. Set baseUrl (without /api) and frontendOrigin. Run guest bootstrap first for protected customer requests; it saves guestCsrfToken and sets a Secure cookie, requiring HTTPS outside supported localhost clients. Preserve idempotency keys and exact payloads on retries. Checkout uses guest auth, never staff tokens. Read the Checkout and payments folder instructions before committing an order: commitment reserves stock with no automatic release, and payment initiation returns a hosted form only once. Do not run this entire collection unattended against live data. Outside production, email subjects use [DEV]. With NODE_ENV=development, SMTP sends to the intended recipient and BCCs MAIL_TO; local/test SMTP and all private capture remain restricted to MAIL_TO. Production uses only actual recipients. Use controlled customer test inboxes; copied order-access links are single-use. Never share saved responses containing bank forms or access tokens. Admin drafts do not require published stock/media. Dev staff authentication requires explicit opt-in, two 32+ character secrets and appropriate live staff permissions; it is rejected in production. Import accepts nested product JSON with backend-generated SSG IDs, not XLSX uploads; public endpoints exclude drafts.",
+    "description": "Implemented public catalogue/product endpoints, search, guest enquiries, verified BORICA checkout, one-order access, admin catalogue and website editing, and catalogue imports. Set baseUrl (without /api) and frontendOrigin. Run guest bootstrap first for protected customer requests; it saves guestCsrfToken and sets a Secure cookie, requiring HTTPS outside supported localhost clients. Preserve idempotency keys and exact payloads on retries. Checkout uses guest auth, never staff tokens. Read the Checkout and payments folder instructions before committing an order: commitment reserves stock with no automatic release, and payment initiation returns a hosted form only once. Do not run this entire collection unattended against live data. Outside production, email subjects use [DEV]. Development SMTP sends to intended recipients; standard enquiries also BCC MAIL_TO, but customer order emails and staff payment notifications do not. Local/test SMTP and private capture route to the first MAIL_TO address. Production uses only actual recipients. Use controlled customer test inboxes; order-access links are single-use. Never share saved responses containing bank forms or access tokens. Admin drafts do not require published stock/media. Dev staff authentication requires explicit opt-in, two 32+ character secrets and appropriate live staff permissions; it is rejected in production. Import accepts nested product JSON with backend-generated SSG IDs, not XLSX uploads; public endpoints exclude drafts.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
+    { "key": "categoryOrderCategory", "value": "ring", "type": "string" },
+    { "key": "categoryOrderVersion", "value": "0", "type": "string" },
+    { "key": "categoryOrderReadCategory", "value": "", "type": "string" },
+    { "key": "categoryOrderCodes", "value": "[]", "type": "string" },
+    { "key": "categoryOrderRequestId", "value": "replace-with-fresh-unique-request-id", "type": "string" },
     {
       "key": "baseUrl",
       "value": "http://localhost:3001",
@@ -120,8 +125,17 @@
     { "key": "orderRef", "value": "", "type": "string" },
     { "key": "orderNumber", "value": "", "type": "string" },
     { "key": "attemptRef", "value": "", "type": "string" },
+    { "key": "paymentRetryKey", "value": "", "type": "string" },
     { "key": "orderAccessRequestId", "value": "", "type": "string" },
-    { "key": "grantToken", "value": "", "type": "string" }
+    { "key": "grantToken", "value": "", "type": "string" },
+    { "key": "redirectOldUrlBg", "value": "https://ssg.bg/bg/grivni/grivna-s-choveche/", "type": "string" },
+    { "key": "redirectNewUrlBg", "value": "https://ssg.bg/бижута/гривна-с-човече-от-сапфир-и-диаманти-SSG-2CE3DB37", "type": "string" },
+    { "key": "redirectOldUrlEn", "value": "https://ssg.bg/bg/grivni/grivna-s-choveche/?sl=en", "type": "string" },
+    { "key": "redirectNewUrlEn", "value": "https://ssg.bg/en/jewelry/sapphire-and-diamond-figure-bracelet-SSG-2CE3DB37", "type": "string" },
+    { "key": "redirectCsv", "value": "old_url,new_url,http_status\n", "type": "string" },
+    { "key": "redirectSessionId", "value": "", "type": "string" },
+    { "key": "redirectChunkIndex", "value": "0", "type": "string" },
+    { "key": "redirectChunkCsv", "value": "old_url,new_url,http_status\n", "type": "string" }
   ],
   "item": [
     {
@@ -189,7 +203,7 @@
     },
     {
       "name": "Checkout and payments",
-      "description": "Manual sequence: bootstrap Guest session, inspect eligible exact units, create ONE quote, review terms/totals, commit and initiate payment. Quotes do not reserve; a new committed order holds exact units for 10 minutes from createdAt if no bank attempt starts. Expired no-attempt holds are released by the worker; started, failed or unresolved bank attempts retain stock for reconciliation/manual review. Existing orders have no automatic backfill. Commit means explicit terms acceptance. Keep idempotency keys and payloads unchanged on retries; do not create a replacement while a bank attempt is unresolved. A proven expired order without an attempt requires a new quote, terms acceptance and new keys. Hosted-bank navigation must use the backend signed form in a browser. DEV must have the hold migration, worker and externally reachable BORICA BACKREF configured. Development SMTP sends [DEV] mail to the intended recipient and BCCs MAIL_TO. Never export signed forms or access tokens. Browser requests use credentials:include and X-CSRF-Token.",
+      "description": "Manual sequence: bootstrap Guest session, inspect eligible exact units, create ONE quote, review terms/totals, commit and initiate payment. Quotes do not reserve; a new committed order holds exact units for 10 minutes from createdAt if no bank attempt starts. Expired no-attempt holds are released by the worker; unresolved, paid, failed or review-flagged bank attempts retain stock. When BORICA confirms cancellation or decline, the hold reopens for 10 minutes as the retry window on the SAME order (max 5 attempts); if no retry starts in time the worker releases the stock. Existing orders have no automatic backfill. Commit means explicit terms acceptance. Keep idempotency keys and payloads unchanged on retries; do not create a replacement while a bank attempt is unresolved. A retry is a new POST payment-attempts with a NEW Idempotency-Key, only when payment-result says retry.allowed (nextAction retry_payment). A proven expired order without an attempt requires a new quote, terms acceptance and new keys. Hosted-bank navigation must use the backend signed form in a browser. DEV must have the hold migration, worker and externally reachable BORICA BACKREF configured. Customer order emails use purchase SMTP and are not BCCed to MAIL_TO. Verified payments generate separate staff notifications through standard SMTP. Never export signed forms or access tokens. Browser requests use credentials:include and X-CSRF-Token.",
       "item": [
         {
           "name": "Inspect eligible exact units for Sofia pickup",
@@ -275,7 +289,7 @@
               "options": { "raw": { "language": "json" } }
             },
             "url": "{{baseUrl}}/api/checkout/quotes",
-            "description": "Alternative to pickup, not an additional required step. BG only, eligible exact unit, customer delivery fee zero. Do not send office with address. Same quote capture and non-payable behavior as pickup. Replaces captured quote variables; review this quote's terms/totals before commitment."
+            "description": "Alternative to pickup, not an additional required step. BG only, eligible exact unit, customer delivery fee zero. Do not send office with address. Optional receiving.deliveryNote, receiving.postalCode and receiving.addressSupplement are snapshotted for the order and staff email; omit or use empty strings when not needed. Bulgarian national phone numbers are normalized to +359. Same quote capture and non-payable behavior as pickup. Replaces captured quote variables; review this quote's terms/totals before commitment."
           },
           "response": []
         },
@@ -334,7 +348,7 @@
               "options": { "raw": { "language": "json" } }
             },
             "url": "{{baseUrl}}/api/checkout/quotes",
-            "description": "Choose locality and office using the lookup requests first. Send cityId and officeCode only, not free-form locality/office/address. Unknown, moved or unavailable office returns 400 VALIDATION_ERROR with details.receiving.officeCode=office_unavailable; provider errors return 503. Office is revalidated against the immutable quote at commitment. Customer delivery fee zero; no transfer/split fulfilment."
+            "description": "Choose locality and office using the lookup requests first. Send cityId and officeCode, not free-form locality/office/address. Optional receiving.deliveryNote is snapshotted for the order and staff email. The quote snapshots the provider locationType as well as the office details. Unknown, moved or unavailable office returns 400 VALIDATION_ERROR with details.receiving.officeCode=office_unavailable; provider errors return 503. Office is revalidated against the immutable quote at commitment. Customer delivery fee zero; no transfer/split fulfilment."
           },
           "response": []
         },
@@ -385,7 +399,7 @@
           "response": []
         },
         {
-          "name": "Initiate the one BORICA payment attempt",
+          "name": "Initiate first BORICA payment attempt",
           "event": [
             {
               "listen": "prerequest",
@@ -414,25 +428,382 @@
           "request": {
             "method": "POST",
             "header": [
-              { "key": "Origin", "value": "{{frontendOrigin}}" },
-              { "key": "X-CSRF-Token", "value": "{{guestCsrfToken}}" },
-              { "key": "Idempotency-Key", "value": "{{paymentKey}}" }
+              {
+                "key": "Origin",
+                "value": "{{frontendOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{guestCsrfToken}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{paymentKey}}"
+              }
             ],
             "url": "{{baseUrl}}/api/orders/{{orderRef}}/payment-attempts",
-            "description": "No body. First 201 returns attemptRef, outcome:pending, hold:{expiresAt,state:payment_pending}, nextAction:submit_bank_form and form {method:POST,url,fields}. Submit the signed form unchanged once; do not log/export it. 409 PAYMENT_HOLD_EXPIRED means no attempt may start for an expired hold. Existing/replayed attempts return the current result WITHOUT a form, even with a different key. A lost initial form requires recovery; do not create another order/attempt while outcome is unknown. Backend verifies callbacks and runs inquiries; do not fake callbacks."
+            "description": "No body. Idempotency-Key required (generate once per user intent, reuse it for double-clicks and network retries). 201 returns attemptRef, attemptNumber, maxAttempts, outcome:pending, paymentState:awaiting_bank, hold, nextAction:submit_bank_form and form {method:POST,url,fields}. Submit the signed form unchanged once; do not log/export it. A replay with the SAME key returns the same form again (201) while the bank has not responded and the attempt is under 10 minutes old; otherwise it returns the current payment-result body (200). A second request with a different key while an attempt is pending or paid returns the current payment-result (200, no form) and never starts a second attempt. 409 codes: PAYMENT_HOLD_EXPIRED, PAYMENT_RETRY_UNAVAILABLE (last attempt not a confirmed cancel/decline, or staff review), PAYMENT_RETRY_LIMIT_REACHED, QUOTE_CHANGED / ITEM_NOT_PURCHASABLE etc. from the fresh price and availability check, IDEMPOTENCY_CONFLICT. Backend verifies callbacks and runs inquiries; do not fake callbacks."
           },
-          "response": []
+          "response": [
+            {
+              "name": "201 signed bank form (example, not a real transaction)",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Origin",
+                    "value": "{{frontendOrigin}}"
+                  },
+                  {
+                    "key": "X-CSRF-Token",
+                    "value": "{{guestCsrfToken}}"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{paymentKey}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/api/orders/{{orderRef}}/payment-attempts",
+                "description": "No body. Idempotency-Key required (generate once per user intent, reuse it for double-clicks and network retries). 201 returns attemptRef, attemptNumber, maxAttempts, outcome:pending, paymentState:awaiting_bank, hold, nextAction:submit_bank_form and form {method:POST,url,fields}. Submit the signed form unchanged once; do not log/export it. A replay with the SAME key returns the same form again (201) while the bank has not responded and the attempt is under 10 minutes old; otherwise it returns the current payment-result body (200). A second request with a different key while an attempt is pending or paid returns the current payment-result (200, no form) and never starts a second attempt. 409 codes: PAYMENT_HOLD_EXPIRED, PAYMENT_RETRY_UNAVAILABLE (last attempt not a confirmed cancel/decline, or staff review), PAYMENT_RETRY_LIMIT_REACHED, QUOTE_CHANGED / ITEM_NOT_PURCHASABLE etc. from the fresh price and availability check, IDEMPOTENCY_CONFLICT. Backend verifies callbacks and runs inquiries; do not fake callbacks."
+              },
+              "status": "Created",
+              "code": 201,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"attemptRef\": \"3f0c6c43-6f0e-4b8a-9a64-2b1f0d6f7a11\",\n  \"attemptNumber\": 1,\n  \"maxAttempts\": 5,\n  \"outcome\": \"pending\",\n  \"paymentState\": \"awaiting_bank\",\n  \"nextAction\": \"submit_bank_form\",\n  \"hold\": {\n    \"expiresAt\": \"2026-12-01T09:20:00.000Z\",\n    \"state\": \"payment_pending\"\n  },\n  \"form\": {\n    \"method\": \"POST\",\n    \"url\": \"https://3dsgate-dev.borica.bg/cgi-bin/cgi_link\",\n    \"fields\": {\n      \"TERMINAL\": \"V1800001\",\n      \"TRTYPE\": \"1\",\n      \"AMOUNT\": \"120.00\",\n      \"CURRENCY\": \"EUR\",\n      \"ORDER\": \"000123\",\n      \"...\": \"other signed fields, submit unchanged\"\n    }\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Retry payment on the same order (after confirmed cancel/decline)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// A retry is a new user intent: always use a fresh key (reuse it only to resend THIS retry).",
+                  "pm.collectionVariables.set('paymentRetryKey', pm.variables.replaceIn('{{$guid}}'));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if ([200, 201].includes(pm.response.code)) {",
+                  "  const payment = pm.response.json();",
+                  "  if (payment.attemptRef) pm.collectionVariables.set('attemptRef', payment.attemptRef);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{frontendOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{guestCsrfToken}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{paymentRetryKey}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/orders/{{orderRef}}/payment-attempts",
+            "description": "Same endpoint as the first attempt. Allowed only when GET payment-result returns retry.allowed=true (nextAction retry_payment), i.e. BORICA confirmed the previous attempt as declined (immediately) or not completed (status inquiry more than 16 minutes after the attempt started), the retry window (hold.expiresAt) is open, fewer than 5 attempts were used and no staff review is flagged. The backend re-checks price and availability, keeps the order number, customer details and receiving method, and returns 201 with a fresh signed form for attemptNumber+1. While an attempt is pending/unknown or the order is paid it returns 200 with the current result (no form). Blocked retries return 409 PAYMENT_RETRY_UNAVAILABLE, PAYMENT_RETRY_LIMIT_REACHED, PAYMENT_HOLD_EXPIRED or a quote/availability code."
+          },
+          "response": [
+            {
+              "name": "201 fresh signed form for attempt 2 (example)",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Origin",
+                    "value": "{{frontendOrigin}}"
+                  },
+                  {
+                    "key": "X-CSRF-Token",
+                    "value": "{{guestCsrfToken}}"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{paymentRetryKey}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/api/orders/{{orderRef}}/payment-attempts",
+                "description": "Same endpoint as the first attempt. Allowed only when GET payment-result returns retry.allowed=true (nextAction retry_payment), i.e. BORICA confirmed the previous attempt as declined (immediately) or not completed (status inquiry more than 16 minutes after the attempt started), the retry window (hold.expiresAt) is open, fewer than 5 attempts were used and no staff review is flagged. The backend re-checks price and availability, keeps the order number, customer details and receiving method, and returns 201 with a fresh signed form for attemptNumber+1. While an attempt is pending/unknown or the order is paid it returns 200 with the current result (no form). Blocked retries return 409 PAYMENT_RETRY_UNAVAILABLE, PAYMENT_RETRY_LIMIT_REACHED, PAYMENT_HOLD_EXPIRED or a quote/availability code."
+              },
+              "status": "Created",
+              "code": 201,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"attemptRef\": \"9b2d1c55-0e2f-4c1d-8f6a-1c2b3d4e5f60\",\n  \"attemptNumber\": 2,\n  \"maxAttempts\": 5,\n  \"outcome\": \"pending\",\n  \"paymentState\": \"awaiting_bank\",\n  \"nextAction\": \"submit_bank_form\",\n  \"hold\": {\n    \"expiresAt\": \"2026-12-01T09:20:00.000Z\",\n    \"state\": \"payment_pending\"\n  },\n  \"form\": {\n    \"method\": \"POST\",\n    \"url\": \"https://3dsgate-dev.borica.bg/cgi-bin/cgi_link\",\n    \"fields\": {\n      \"TERMINAL\": \"V1800001\",\n      \"TRTYPE\": \"1\",\n      \"AMOUNT\": \"120.00\",\n      \"CURRENCY\": \"EUR\",\n      \"ORDER\": \"000124\",\n      \"...\": \"other signed fields, submit unchanged\"\n    }\n  }\n}"
+            },
+            {
+              "name": "409 retry limit reached",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Origin",
+                    "value": "{{frontendOrigin}}"
+                  },
+                  {
+                    "key": "X-CSRF-Token",
+                    "value": "{{guestCsrfToken}}"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{paymentRetryKey}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/api/orders/{{orderRef}}/payment-attempts",
+                "description": "Same endpoint as the first attempt. Allowed only when GET payment-result returns retry.allowed=true (nextAction retry_payment), i.e. BORICA confirmed the previous attempt as declined (immediately) or not completed (status inquiry more than 16 minutes after the attempt started), the retry window (hold.expiresAt) is open, fewer than 5 attempts were used and no staff review is flagged. The backend re-checks price and availability, keeps the order number, customer details and receiving method, and returns 201 with a fresh signed form for attemptNumber+1. While an attempt is pending/unknown or the order is paid it returns 200 with the current result (no form). Blocked retries return 409 PAYMENT_RETRY_UNAVAILABLE, PAYMENT_RETRY_LIMIT_REACHED, PAYMENT_HOLD_EXPIRED or a quote/availability code."
+              },
+              "status": "Conflict",
+              "code": 409,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"code\": \"PAYMENT_RETRY_LIMIT_REACHED\",\n  \"message_key\": \"errors.payment_retry_limit_reached\",\n  \"correlation_id\": \"…\"\n}"
+            },
+            {
+              "name": "409 retry unavailable (pending/failed/review)",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Origin",
+                    "value": "{{frontendOrigin}}"
+                  },
+                  {
+                    "key": "X-CSRF-Token",
+                    "value": "{{guestCsrfToken}}"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{paymentRetryKey}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/api/orders/{{orderRef}}/payment-attempts",
+                "description": "Same endpoint as the first attempt. Allowed only when GET payment-result returns retry.allowed=true (nextAction retry_payment), i.e. BORICA confirmed the previous attempt as declined (immediately) or not completed (status inquiry more than 16 minutes after the attempt started), the retry window (hold.expiresAt) is open, fewer than 5 attempts were used and no staff review is flagged. The backend re-checks price and availability, keeps the order number, customer details and receiving method, and returns 201 with a fresh signed form for attemptNumber+1. While an attempt is pending/unknown or the order is paid it returns 200 with the current result (no form). Blocked retries return 409 PAYMENT_RETRY_UNAVAILABLE, PAYMENT_RETRY_LIMIT_REACHED, PAYMENT_HOLD_EXPIRED or a quote/availability code."
+              },
+              "status": "Conflict",
+              "code": 409,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"code\": \"PAYMENT_RETRY_UNAVAILABLE\",\n  \"message_key\": \"errors.payment_retry_unavailable\",\n  \"correlation_id\": \"…\"\n}"
+            }
+          ]
         },
         {
           "name": "Read authoritative payment result",
           "request": {
             "method": "GET",
             "header": [
-              { "key": "Origin", "value": "{{frontendOrigin}}" },
-              { "key": "X-CSRF-Token", "value": "{{guestCsrfToken}}" }
+              {
+                "key": "Origin",
+                "value": "{{frontendOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{guestCsrfToken}}"
+              }
             ],
             "url": "{{baseUrl}}/api/orders/{{orderRef}}/payment-result",
-            "description": "200 returns attemptRef (nullable), outcome:pending|paid|failed, bankVerified, totalMinor, currency:EUR, hold:{expiresAt,state}, nextAction and verifiedPaidMinor only when paid. hold.state: active, expired, payment_pending, payment_verified, payment_failed, legacy. Active without an attempt gives back_to_review; expired without an attempt gives create_new_order; pending attempt gives check_result; verified paid gives view_order; failure/manual review gives contact_support. Deadline passing never releases an existing bank attempt. Browser redirects are not proof of payment. Optional customerMessage is unsigned untrusted text. No saved response here represents a real bank transaction."
+            "description": "Call on the BORICA return page (also after Back) and poll every 3-5 s while paymentState is awaiting_bank. If an attempt is unresolved, the backend first asks BORICA for its status (throttled, waits at most ~4 s); the browser return itself never proves cancellation, decline or payment. Per BORICA P-OM-41 §9.5.1 a Back/cancel (negative RC) can still turn into a payment within GUARDTIME, so it becomes 'cancelled' only after a status inquiry more than 16 minutes after the attempt started; until then the state is awaiting_bank. A signed issuer decline (ACTION 2) is final immediately. If customerMessage is present (BORICA CARDHOLDERINFO) the page MUST display it (P-OM-41 §3.2). 200 fields: orderNumber, attemptRef, attemptNumber, attemptsUsed, maxAttempts, outcome (pending|paid|cancelled|declined|failed), paymentState (not_started|awaiting_bank|paid|cancelled|declined|failed), messageKey (payment.awaiting_bank | payment.not_completed | payment.declined_retry | payment.declined | payment.paid | payment.failed | null), bankVerified, retry {allowed, reason: null|HOLD_EXPIRED|ATTEMPT_LIMIT_REACHED|REVIEW_REQUIRED, expiresAt}, hold {expiresAt, state}, totalMinor, currency, verifiedPaidMinor (paid only), optional unsigned customerMessage, nextAction. nextAction: back_to_review (no attempt, hold active), create_new_order (no retry possible), check_result (keep polling), retry_payment (show 'Complete payment'), view_order (paid), contact_support (staff review / legacy failure)."
+          },
+          "response": [
+            {
+              "name": "Awaiting bank (pending / unknown)",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Origin",
+                    "value": "{{frontendOrigin}}"
+                  },
+                  {
+                    "key": "X-CSRF-Token",
+                    "value": "{{guestCsrfToken}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/api/orders/{{orderRef}}/payment-result",
+                "description": "Call on the BORICA return page (also after Back) and poll every 3-5 s while paymentState is awaiting_bank. If an attempt is unresolved, the backend first asks BORICA for its status (throttled, waits at most ~4 s); the browser return itself never proves cancellation, decline or payment. Per BORICA P-OM-41 §9.5.1 a Back/cancel (negative RC) can still turn into a payment within GUARDTIME, so it becomes 'cancelled' only after a status inquiry more than 16 minutes after the attempt started; until then the state is awaiting_bank. A signed issuer decline (ACTION 2) is final immediately. If customerMessage is present (BORICA CARDHOLDERINFO) the page MUST display it (P-OM-41 §3.2). 200 fields: orderNumber, attemptRef, attemptNumber, attemptsUsed, maxAttempts, outcome (pending|paid|cancelled|declined|failed), paymentState (not_started|awaiting_bank|paid|cancelled|declined|failed), messageKey (payment.awaiting_bank | payment.not_completed | payment.declined_retry | payment.declined | payment.paid | payment.failed | null), bankVerified, retry {allowed, reason: null|HOLD_EXPIRED|ATTEMPT_LIMIT_REACHED|REVIEW_REQUIRED, expiresAt}, hold {expiresAt, state}, totalMinor, currency, verifiedPaidMinor (paid only), optional unsigned customerMessage, nextAction. nextAction: back_to_review (no attempt, hold active), create_new_order (no retry possible), check_result (keep polling), retry_payment (show 'Complete payment'), view_order (paid), contact_support (staff review / legacy failure)."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"orderNumber\": \"SSG-C42AE1865A0A8287E80210FC\",\n  \"attemptRef\": \"3f0c6c43-6f0e-4b8a-9a64-2b1f0d6f7a11\",\n  \"attemptNumber\": 1,\n  \"attemptsUsed\": 1,\n  \"maxAttempts\": 5,\n  \"totalMinor\": 12000,\n  \"currency\": \"EUR\",\n  \"outcome\": \"pending\",\n  \"paymentState\": \"awaiting_bank\",\n  \"messageKey\": \"payment.awaiting_bank\",\n  \"bankVerified\": false,\n  \"retry\": {\n    \"allowed\": false,\n    \"reason\": null,\n    \"expiresAt\": null\n  },\n  \"hold\": {\n    \"expiresAt\": \"2026-12-01T09:20:00.000Z\",\n    \"state\": \"payment_pending\"\n  },\n  \"nextAction\": \"check_result\"\n}"
+            },
+            {
+              "name": "Confirmed cancellation, retry allowed",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Origin",
+                    "value": "{{frontendOrigin}}"
+                  },
+                  {
+                    "key": "X-CSRF-Token",
+                    "value": "{{guestCsrfToken}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/api/orders/{{orderRef}}/payment-result",
+                "description": "Call on the BORICA return page (also after Back) and poll every 3-5 s while paymentState is awaiting_bank. If an attempt is unresolved, the backend first asks BORICA for its status (throttled, waits at most ~4 s); the browser return itself never proves cancellation, decline or payment. Per BORICA P-OM-41 §9.5.1 a Back/cancel (negative RC) can still turn into a payment within GUARDTIME, so it becomes 'cancelled' only after a status inquiry more than 16 minutes after the attempt started; until then the state is awaiting_bank. A signed issuer decline (ACTION 2) is final immediately. If customerMessage is present (BORICA CARDHOLDERINFO) the page MUST display it (P-OM-41 §3.2). 200 fields: orderNumber, attemptRef, attemptNumber, attemptsUsed, maxAttempts, outcome (pending|paid|cancelled|declined|failed), paymentState (not_started|awaiting_bank|paid|cancelled|declined|failed), messageKey (payment.awaiting_bank | payment.not_completed | payment.declined_retry | payment.declined | payment.paid | payment.failed | null), bankVerified, retry {allowed, reason: null|HOLD_EXPIRED|ATTEMPT_LIMIT_REACHED|REVIEW_REQUIRED, expiresAt}, hold {expiresAt, state}, totalMinor, currency, verifiedPaidMinor (paid only), optional unsigned customerMessage, nextAction. nextAction: back_to_review (no attempt, hold active), create_new_order (no retry possible), check_result (keep polling), retry_payment (show 'Complete payment'), view_order (paid), contact_support (staff review / legacy failure)."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"orderNumber\": \"SSG-C42AE1865A0A8287E80210FC\",\n  \"attemptRef\": \"3f0c6c43-6f0e-4b8a-9a64-2b1f0d6f7a11\",\n  \"attemptNumber\": 1,\n  \"attemptsUsed\": 1,\n  \"maxAttempts\": 5,\n  \"totalMinor\": 12000,\n  \"currency\": \"EUR\",\n  \"outcome\": \"cancelled\",\n  \"paymentState\": \"cancelled\",\n  \"messageKey\": \"payment.not_completed\",\n  \"bankVerified\": true,\n  \"retry\": {\n    \"allowed\": true,\n    \"reason\": null,\n    \"expiresAt\": \"2026-12-01T09:31:00.000Z\"\n  },\n  \"hold\": {\n    \"expiresAt\": \"2026-12-01T09:31:00.000Z\",\n    \"state\": \"active\"\n  },\n  \"nextAction\": \"retry_payment\"\n}"
+            },
+            {
+              "name": "Confirmed decline, retry allowed",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Origin",
+                    "value": "{{frontendOrigin}}"
+                  },
+                  {
+                    "key": "X-CSRF-Token",
+                    "value": "{{guestCsrfToken}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/api/orders/{{orderRef}}/payment-result",
+                "description": "Call on the BORICA return page (also after Back) and poll every 3-5 s while paymentState is awaiting_bank. If an attempt is unresolved, the backend first asks BORICA for its status (throttled, waits at most ~4 s); the browser return itself never proves cancellation, decline or payment. Per BORICA P-OM-41 §9.5.1 a Back/cancel (negative RC) can still turn into a payment within GUARDTIME, so it becomes 'cancelled' only after a status inquiry more than 16 minutes after the attempt started; until then the state is awaiting_bank. A signed issuer decline (ACTION 2) is final immediately. If customerMessage is present (BORICA CARDHOLDERINFO) the page MUST display it (P-OM-41 §3.2). 200 fields: orderNumber, attemptRef, attemptNumber, attemptsUsed, maxAttempts, outcome (pending|paid|cancelled|declined|failed), paymentState (not_started|awaiting_bank|paid|cancelled|declined|failed), messageKey (payment.awaiting_bank | payment.not_completed | payment.declined_retry | payment.declined | payment.paid | payment.failed | null), bankVerified, retry {allowed, reason: null|HOLD_EXPIRED|ATTEMPT_LIMIT_REACHED|REVIEW_REQUIRED, expiresAt}, hold {expiresAt, state}, totalMinor, currency, verifiedPaidMinor (paid only), optional unsigned customerMessage, nextAction. nextAction: back_to_review (no attempt, hold active), create_new_order (no retry possible), check_result (keep polling), retry_payment (show 'Complete payment'), view_order (paid), contact_support (staff review / legacy failure)."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"orderNumber\": \"SSG-C42AE1865A0A8287E80210FC\",\n  \"attemptRef\": \"3f0c6c43-6f0e-4b8a-9a64-2b1f0d6f7a11\",\n  \"attemptNumber\": 1,\n  \"attemptsUsed\": 1,\n  \"maxAttempts\": 5,\n  \"totalMinor\": 12000,\n  \"currency\": \"EUR\",\n  \"outcome\": \"declined\",\n  \"paymentState\": \"declined\",\n  \"messageKey\": \"payment.declined_retry\",\n  \"bankVerified\": true,\n  \"retry\": {\n    \"allowed\": true,\n    \"reason\": null,\n    \"expiresAt\": \"2026-12-01T09:31:00.000Z\"\n  },\n  \"hold\": {\n    \"expiresAt\": \"2026-12-01T09:31:00.000Z\",\n    \"state\": \"active\"\n  },\n  \"nextAction\": \"retry_payment\"\n}"
+            },
+            {
+              "name": "Confirmed decline, retry unavailable",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Origin",
+                    "value": "{{frontendOrigin}}"
+                  },
+                  {
+                    "key": "X-CSRF-Token",
+                    "value": "{{guestCsrfToken}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/api/orders/{{orderRef}}/payment-result",
+                "description": "Call on the BORICA return page (also after Back) and poll every 3-5 s while paymentState is awaiting_bank. If an attempt is unresolved, the backend first asks BORICA for its status (throttled, waits at most ~4 s); the browser return itself never proves cancellation, decline or payment. Per BORICA P-OM-41 §9.5.1 a Back/cancel (negative RC) can still turn into a payment within GUARDTIME, so it becomes 'cancelled' only after a status inquiry more than 16 minutes after the attempt started; until then the state is awaiting_bank. A signed issuer decline (ACTION 2) is final immediately. If customerMessage is present (BORICA CARDHOLDERINFO) the page MUST display it (P-OM-41 §3.2). 200 fields: orderNumber, attemptRef, attemptNumber, attemptsUsed, maxAttempts, outcome (pending|paid|cancelled|declined|failed), paymentState (not_started|awaiting_bank|paid|cancelled|declined|failed), messageKey (payment.awaiting_bank | payment.not_completed | payment.declined_retry | payment.declined | payment.paid | payment.failed | null), bankVerified, retry {allowed, reason: null|HOLD_EXPIRED|ATTEMPT_LIMIT_REACHED|REVIEW_REQUIRED, expiresAt}, hold {expiresAt, state}, totalMinor, currency, verifiedPaidMinor (paid only), optional unsigned customerMessage, nextAction. nextAction: back_to_review (no attempt, hold active), create_new_order (no retry possible), check_result (keep polling), retry_payment (show 'Complete payment'), view_order (paid), contact_support (staff review / legacy failure)."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"orderNumber\": \"SSG-C42AE1865A0A8287E80210FC\",\n  \"attemptRef\": \"3f0c6c43-6f0e-4b8a-9a64-2b1f0d6f7a11\",\n  \"attemptNumber\": 5,\n  \"attemptsUsed\": 5,\n  \"maxAttempts\": 5,\n  \"totalMinor\": 12000,\n  \"currency\": \"EUR\",\n  \"outcome\": \"declined\",\n  \"paymentState\": \"declined\",\n  \"messageKey\": \"payment.declined\",\n  \"bankVerified\": true,\n  \"retry\": {\n    \"allowed\": false,\n    \"reason\": \"ATTEMPT_LIMIT_REACHED\",\n    \"expiresAt\": null\n  },\n  \"hold\": {\n    \"expiresAt\": \"2026-12-01T09:20:00.000Z\",\n    \"state\": \"expired\"\n  },\n  \"nextAction\": \"create_new_order\"\n}"
+            },
+            {
+              "name": "Paid",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Origin",
+                    "value": "{{frontendOrigin}}"
+                  },
+                  {
+                    "key": "X-CSRF-Token",
+                    "value": "{{guestCsrfToken}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/api/orders/{{orderRef}}/payment-result",
+                "description": "Call on the BORICA return page (also after Back) and poll every 3-5 s while paymentState is awaiting_bank. If an attempt is unresolved, the backend first asks BORICA for its status (throttled, waits at most ~4 s); the browser return itself never proves cancellation, decline or payment. Per BORICA P-OM-41 §9.5.1 a Back/cancel (negative RC) can still turn into a payment within GUARDTIME, so it becomes 'cancelled' only after a status inquiry more than 16 minutes after the attempt started; until then the state is awaiting_bank. A signed issuer decline (ACTION 2) is final immediately. If customerMessage is present (BORICA CARDHOLDERINFO) the page MUST display it (P-OM-41 §3.2). 200 fields: orderNumber, attemptRef, attemptNumber, attemptsUsed, maxAttempts, outcome (pending|paid|cancelled|declined|failed), paymentState (not_started|awaiting_bank|paid|cancelled|declined|failed), messageKey (payment.awaiting_bank | payment.not_completed | payment.declined_retry | payment.declined | payment.paid | payment.failed | null), bankVerified, retry {allowed, reason: null|HOLD_EXPIRED|ATTEMPT_LIMIT_REACHED|REVIEW_REQUIRED, expiresAt}, hold {expiresAt, state}, totalMinor, currency, verifiedPaidMinor (paid only), optional unsigned customerMessage, nextAction. nextAction: back_to_review (no attempt, hold active), create_new_order (no retry possible), check_result (keep polling), retry_payment (show 'Complete payment'), view_order (paid), contact_support (staff review / legacy failure)."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"orderNumber\": \"SSG-C42AE1865A0A8287E80210FC\",\n  \"attemptRef\": \"3f0c6c43-6f0e-4b8a-9a64-2b1f0d6f7a11\",\n  \"attemptNumber\": 1,\n  \"attemptsUsed\": 1,\n  \"maxAttempts\": 5,\n  \"totalMinor\": 12000,\n  \"currency\": \"EUR\",\n  \"outcome\": \"paid\",\n  \"paymentState\": \"paid\",\n  \"messageKey\": \"payment.paid\",\n  \"bankVerified\": true,\n  \"retry\": {\n    \"allowed\": false,\n    \"reason\": null,\n    \"expiresAt\": null\n  },\n  \"hold\": {\n    \"expiresAt\": \"2026-12-01T09:20:00.000Z\",\n    \"state\": \"payment_verified\"\n  },\n  \"verifiedPaidMinor\": 12000,\n  \"nextAction\": \"view_order\"\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const result = pm.response.json();",
+                  "  if (result.attemptRef) pm.collectionVariables.set('attemptRef', result.attemptRef);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "BORICA browser return / Back (redirect only)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/payments/borica/callback",
+            "description": "What the customer's browser hits when returning from BORICA without a signed response. Always 303 to BORICA_BROWSER_RETURN_URL and carries no payment facts. POST callbacks from BORICA are verified; unverifiable ones are logged and also redirected (no JSON error page). Do not use this to simulate payment outcomes; open payment-result instead."
           },
           "response": []
         },
@@ -453,7 +824,7 @@
     },
     {
       "name": "One-order email access",
-      "description": "Use Guest session bootstrap and the cookie jar, approved Origin and guestCsrfToken. NODE_ENV=development SMTP sends [DEV] messages to the stored recipient and BCCs MAIL_TO; local/test SMTP and private capture route only to MAIL_TO. Production uses only the stored recipient. Both DEV copies contain the same single-use access link: redeem only once and use controlled customer test inboxes. A payment confirmation includes an access link; access-requests can request a replacement using orderNumber+email. The frontend removes #grant=<token> from the URL before exchange and redeems ONLY on explicit user action, never on page load/prefetch. Treat tokens as secrets: do not log, export or synchronize them. In Postman prefer a private/local environment value for grantToken; the committed collection default is blank. The cookie authorizes one order only. Do not run these requests unattended or put actual token values in source control.",
+      "description": "Use Guest session bootstrap and the cookie jar, approved Origin and guestCsrfToken. NODE_ENV=development purchase SMTP sends [DEV] customer order emails to the intended recipient without BCC; local/test SMTP and private capture route to the first MAIL_TO address. Production uses only the stored recipient. Use controlled customer test inboxes. A payment confirmation includes a single-use access link; access-requests can request a replacement using orderNumber+email. The frontend removes #grant=<token> from the URL before exchange and redeems ONLY on explicit user action, never on page load/prefetch. Treat tokens as secrets: do not log, export or synchronize them. In Postman prefer a private/local environment value for grantToken; the committed collection default is blank. The cookie authorizes one order only. Do not run these requests unattended or put actual token values in source control.",
       "item": [
         {
           "name": "Request an order-access email",
@@ -716,7 +1087,7 @@
                 }
               ]
             },
-            "description": "Requires a published product, requested locale translation, current route and approved media. Set fulfilment_method and its matching locality_id or pickup_location_code together when testing a destination context. A missing product returns 404; required public URL/media configuration must be supplied."
+            "description": "Requires a published product, requested locale translation, current route and approved media. complete_the_set is an ordered array of localized product-card objects with id, name, url, primary_image and commercial_result (display_price, primary_action, fulfilment_options, can_submit_order), plus existing summary fields. Hidden/unpublished targets are excluded; an empty array hides the section. Each item remains separately purchasable. The existing related_products field is unchanged. Set fulfilment_method and its matching locality_id or pickup_location_code together when testing a destination context. A missing product returns 404; required public URL/media configuration must be supplied."
           },
           "response": []
         },
@@ -851,6 +1222,80 @@
       "name": "Admin catalogue",
       "item": [
         {
+          "name": "Read category order",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.unset('categoryOrderReadCategory');",
+                  "if (pm.response.code === 200) {",
+                  "  const result = pm.response.json();",
+                  "  pm.collectionVariables.set('categoryOrderVersion', result.version);",
+                  "  pm.collectionVariables.set('categoryOrderReadCategory', result.category);",
+                  "  pm.collectionVariables.set('categoryOrderCodes', JSON.stringify(result.items.map(item => item.ssg_code)));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Origin", "value": "{{frontendOrigin}}" },
+              { "key": "X-Dev-Staff-Token", "value": "{{devStaffAuthToken}}" },
+              { "key": "X-CSRF-Token", "value": "{{devStaffCsrfToken}}" }
+            ],
+            "url": "{{baseUrl}}/api/admin/catalogue/category-orders/{{categoryOrderCategory}}",
+            "description": "Set categoryOrderCategory to an active jewellery_type code (e.g. ring, earrings, engagement_ring or wedding_band) or necklaces_and_pendants. The response includes the version and ordered SSG codes, BG/EN names, visibility and current type. The test script saves the version and codes for the replacement request. Requires staff authentication; for production replace X-Dev-Staff-Token with X-Prod-Staff-Token and use the production CSRF token."
+          },
+          "response": []
+        },
+        {
+          "name": "Replace category order",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.collectionVariables.get('categoryOrderReadCategory') !== pm.collectionVariables.get('categoryOrderCategory')) {",
+                  "  pm.execution.skipRequest();",
+                  "  throw new Error('Read this category order first.');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) pm.collectionVariables.set('categoryOrderVersion', pm.response.json().version);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Origin", "value": "{{frontendOrigin}}" },
+              { "key": "X-Dev-Staff-Token", "value": "{{devStaffAuthToken}}" },
+              { "key": "X-CSRF-Token", "value": "{{devStaffCsrfToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"request_id\": \"{{categoryOrderRequestId}}\",\n  \"expected_version\": {{categoryOrderVersion}},\n  \"product_codes\": {{categoryOrderCodes}}\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/admin/catalogue/category-orders/{{categoryOrderCategory}}",
+            "description": "Read the same category first. Paste a JSON array of public SSG codes into categoryOrderCodes in the exact desired order; [] clears the list. Set categoryOrderRequestId to a fresh unique value for each new replacement, retaining it and the exact payload on network retry. Re-read after a 409. Invalid codes report details.ssg_code and details.reason and leave the old list intact. Maximum 10,000 codes. For production use X-Prod-Staff-Token and the production CSRF token."
+          },
+          "response": []
+        },
+        {
           "name": "List draft products",
           "request": {
             "method": "GET",
@@ -874,7 +1319,7 @@
               { "key": "X-CSRF-Token", "value": "{{devStaffCsrfToken}}", "type": "text" }
             ],
             "url": "{{baseUrl}}/api/admin/catalogue/{{productId}}",
-            "description": "Requires the configured staff token pair; no database permission grant. Returns AdminProduct: draft and matching draft_revision_id (both nullable), published_revision_id, slug_preview with full BG/EN relative paths ending in the existing ssg_id, verified units, deduplicated staged_unit_count and actionable validation_errors. No query parameters. Does not create drafts, publish, activate media or promote staged units. Validation errors are read-time checks, not a successful byte-verified publication preflight. Missing UUID returns 404; malformed UUID/unknown query returns 400."
+            "description": "Requires the configured staff token pair; no database permission grant. Returns AdminProduct: draft and matching draft_revision_id (both nullable); draft.related_set_product_ids is the ordered list of jewellery product UUIDs, up to 5. Also returns published_revision_id, slug_preview with full BG/EN relative paths ending in the existing ssg_id, verified units, deduplicated staged_unit_count and actionable validation_errors. No query parameters. Does not create drafts, publish, activate media or promote staged units. Validation errors are read-time checks, not a successful byte-verified publication preflight. Missing UUID returns 404; malformed UUID/unknown query returns 400."
           },
           "response": []
         }
@@ -1006,7 +1451,7 @@
             ],
             "body": { "mode": "raw", "raw": "{\n  \"request_id\": \"{{draftSaveRequestId}}\",\n  \"expected_version\": {{productVersion}},\n  \"draft\": {{draftJson}}\n}", "options": { "raw": { "language": "json" } } },
             "url": "{{baseUrl}}/api/admin/catalogue/{{productId}}/draft",
-            "description": "Set draftJson to the COMPLETE JSON object from current admin detail draft, preserving nullable fields, image IDs and material/gemstone/fulfilment arrays. Optional model_price is {amount:\"230.00\",currency:\"EUR\"}, positive with exactly two decimal places. Omit to preserve; null clears. For models with no stock, use enquiry_only and visible, then explicitly publish. This is display-only, never purchase permission; existing units take precedence and archive/hidden prices stay hidden. Optional seo_translations is the complete BG/EN array of {locale,seo_title,seo_description,og_image_id}; all three values are nullable, title <=250 and description <=1000 characters. An image override must be in image_ids. Omission preserves existing SEO; explicit field-level null clears an override. Duplicate locales, unknown fields and array-level null are invalid. New clients echo this array from admin reads. Saving does not change public SEO or dates; explicit publication does, without a SEO-only slug change. Requires migration 20261114120000. Optional specifications supports weight_g, repeatable materials and stone_groups, pearl_type_codes, finish_codes, construction_detail_codes, localized construction_details_bg/en, and components keyed/named in BG/EN with their own same piece-level fields. Decimal weights are positive strings or null. Omit specifications to preserve; null clears; a supplied object replaces its components. See README's complete validated wedding-band example and dictionary codes. Empty draftJson is intentionally invalid. If there is no draft, supply the complete replacement contract from README. Save never releases changes or changes live routes. Archive exits additionally require confirm_archive_exit:true and a reviewed reason/note."
+            "description": "Set draftJson to the COMPLETE JSON object from current admin detail draft, preserving nullable fields, image IDs and material/gemstone/fulfilment arrays. Example field: \"related_set_product_ids\":[\"<product-uuid-b>\",\"<product-uuid-c>\"]. Use up to 5 distinct existing jewellery product UUIDs (not this product); [] clears and omission preserves. Reorder the array to reorder cards. Links are directional. Save then explicitly publish; target drafts/hidden products remain excluded publicly. Requires migration 20261127120000. Optional model_price is {amount:\"230.00\",currency:\"EUR\"}, positive with exactly two decimal places. Omit to preserve; null clears. For models with no stock, use enquiry_only and visible, then explicitly publish. This is display-only, never purchase permission; existing units take precedence and archive/hidden prices stay hidden. Optional seo_translations is the complete BG/EN array of {locale,seo_title,seo_description,og_image_id}; all three values are nullable, title <=250 and description <=1000 characters. An image override must be in image_ids. Omission preserves existing SEO; explicit field-level null clears an override. Duplicate locales, unknown fields and array-level null are invalid. New clients echo this array from admin reads. Saving does not change public SEO or dates; explicit publication does, without a SEO-only slug change. Requires migration 20261114120000. Optional specifications supports weight_g, repeatable materials and stone_groups, pearl_type_codes, finish_codes, construction_detail_codes, localized construction_details_bg/en, and components keyed/named in BG/EN with their own same piece-level fields. Decimal weights are positive strings or null. Omit specifications to preserve; null clears; a supplied object replaces its components. See README's complete validated wedding-band example and dictionary codes. Empty draftJson is intentionally invalid. If there is no draft, supply the complete replacement contract from README. Save never releases changes or changes live routes. Archive exits additionally require confirm_archive_exit:true and a reviewed reason/note."
           },
           "response": []
         },
@@ -1485,6 +1930,458 @@
             },
             "url": "{{baseUrl}}/api/admin/catalogue/imports",
             "description": "Requires the configured development staff token pair and allowed Origin; no database permission grant. New imports use data.products with units/materials/legacy_links nested in each product; all three arrays are required even when empty. Omit images and attach files separately after commit. Do not send ssg_id anywhere or sibling sheet arrays. Backend-generated SSG-XXXXXXXX IDs are returned in products in input order; retain them and batch_id for commit with version:null. Same actor/request_id/payload returns the same IDs; changed payload409. Existing staged batches remain committable. Preflight never creates products, publishes or activates stock."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Redirects",
+      "description": "Approved 301 redirects from the SSG migration table plus automatic aliases. Workflow: preview → fix issues → save → verify with the public lookup. Previous URLs are preserved automatically: when a product is published or a website page is saved with a new path, the old path (per locale, BG and EN separately) becomes a permanent alias that resolves straight to the latest URL; imported mappings that target the page follow too. A path claimed by an imported redirect cannot be published as a page (409 ROUTE_REDIRECT_CONFLICT), and a live page/alias path cannot be imported as a redirect source.",
+      "item": [
+        {
+          "name": "Preview one redirect",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{frontendOrigin}}"
+              },
+              {
+                "key": "X-Dev-Staff-Token",
+                "value": "{{devStaffAuthToken}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{devStaffCsrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/admin/redirects/preview",
+            "description": "Dry run for a single mapping (a one-element rows array); nothing is saved. Each row gets status new | unchanged (already saved, same target) | duplicate (same normalised source and target as an earlier row) | skipped (STATUS_NOT_301, or CANONICAL_HOST_RULE for http:// / www. variants of the same page) | invalid (code e.g. TARGET_NOT_FOUND, TARGET_NOT_PUBLISHED, TARGET_GONE, TARGET_MEDIA_NOT_APPROVED, TARGET_HOST_INVALID, SOURCE_HOST_INVALID, SOURCE_LANGUAGE_INVALID) | conflict (DUPLICATE_SOURCE_CONFLICT, EXISTING_MAPPING_DIFFERS, SOURCE_IS_LIVE_PAGE, SOURCE_IS_PAGE_ALIAS, REDIRECT_LOOP). Response: summary counts, issues (every non-new/unchanged row), items (first 200, items_truncated). Each item shows source {path, lang}, target {kind route|registry|media, locale, entity_type, entity_id, route_id, location} and warnings (LOCALE_MISMATCH). Source matching: ?sl= is read first and selects the language (bg/en), otherwise the /bg or /en prefix, otherwise language-neutral (*, e.g. /images/...). Tracking parameters (utm_*, gclid, fbclid, msclkid, ...) are ignored; functional parameters (sl, dispatch, page_id, sort_by, layout, ...) stay part of the key, sorted, so /index.php?dispatch=pages.view&page_id=44 and /index.php?dispatch=_no_page are different URLs. Path is decoded, NFC-normalised, trailing slash removed. Sources with a query may point at the page on the same path (/en/?sl=en → /en/). http:// and www. variants of the same page are skipped with CANONICAL_HOST_RULE (handled by the HTTPS/canonical-host redirect, not by a mapping). Accepted source hosts: ssg.bg, www.ssg.bg, the PUBLIC_SITE_ORIGIN host, or a relative path. Targets: a same-site path (ssg.bg host or relative) that is a published product/content page or a previous URL of one (stored by owner + locale, so later URL changes are followed), a static site page from the route registry (categories, information and policy pages), an existing imported old URL (collapsed to its final destination), or an approved image on MEDIA_CDN_BASE_URL. Use targets published on the environment you import into.  Staff-only: X-Dev-Staff-Token + X-CSRF-Token from an allowed Origin (production: X-Prod-Staff-Token and the production CSRF token). Set baseUrl to the DEV API.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"rows\": [\n    {\n      \"old_url\": \"{{redirectOldUrlBg}}\",\n      \"new_url\": \"{{redirectNewUrlBg}}\",\n      \"http_status\": \"301\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Preview bracelet BG + ?sl=en batch",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{frontendOrigin}}"
+              },
+              {
+                "key": "X-Dev-Staff-Token",
+                "value": "{{devStaffAuthToken}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{devStaffCsrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/admin/redirects/preview",
+            "description": "DEV example from the SSG migration table: the same legacy path without and with ?sl=en must point to the Bulgarian and the English bracelet respectively (two distinct sources: lang bg and lang en). Expect both rows status new (or unchanged after saving) with target.location on the localized DEV URL. Each row gets status new | unchanged (already saved, same target) | duplicate (same normalised source and target as an earlier row) | skipped (STATUS_NOT_301, or CANONICAL_HOST_RULE for http:// / www. variants of the same page) | invalid (code e.g. TARGET_NOT_FOUND, TARGET_NOT_PUBLISHED, TARGET_GONE, TARGET_MEDIA_NOT_APPROVED, TARGET_HOST_INVALID, SOURCE_HOST_INVALID, SOURCE_LANGUAGE_INVALID) | conflict (DUPLICATE_SOURCE_CONFLICT, EXISTING_MAPPING_DIFFERS, SOURCE_IS_LIVE_PAGE, SOURCE_IS_PAGE_ALIAS, REDIRECT_LOOP). Response: summary counts, issues (every non-new/unchanged row), items (first 200, items_truncated). Each item shows source {path, lang}, target {kind route|registry|media, locale, entity_type, entity_id, route_id, location} and warnings (LOCALE_MISMATCH).  Staff-only: X-Dev-Staff-Token + X-CSRF-Token from an allowed Origin (production: X-Prod-Staff-Token and the production CSRF token). Set baseUrl to the DEV API.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"rows\": [\n    {\n      \"old_url\": \"{{redirectOldUrlBg}}\",\n      \"new_url\": \"{{redirectNewUrlBg}}\",\n      \"http_status\": \"301\"\n    },\n    {\n      \"old_url\": \"{{redirectOldUrlEn}}\",\n      \"new_url\": \"{{redirectNewUrlEn}}\",\n      \"http_status\": \"301\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Preview migration table (CSV)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{frontendOrigin}}"
+              },
+              {
+                "key": "X-Dev-Staff-Token",
+                "value": "{{devStaffAuthToken}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{devStaffCsrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/admin/redirects/preview",
+            "description": "Batch as CSV text (header old_url,new_url,http_status; any column order, quoted fields, BOM allowed). Paste the CSV into the collection variable redirectCsv; the pre-request script JSON-encodes it into the body. Only for tables small enough for one request (a few thousand rows): for the full 8,267-row table use the session requests below or tools/redirect-table.mjs, which avoid HTTP 413. Each row gets status new | unchanged (already saved, same target) | duplicate (same normalised source and target as an earlier row) | skipped (STATUS_NOT_301, or CANONICAL_HOST_RULE for http:// / www. variants of the same page) | invalid (code e.g. TARGET_NOT_FOUND, TARGET_NOT_PUBLISHED, TARGET_GONE, TARGET_MEDIA_NOT_APPROVED, TARGET_HOST_INVALID, SOURCE_HOST_INVALID, SOURCE_LANGUAGE_INVALID) | conflict (DUPLICATE_SOURCE_CONFLICT, EXISTING_MAPPING_DIFFERS, SOURCE_IS_LIVE_PAGE, SOURCE_IS_PAGE_ALIAS, REDIRECT_LOOP). Response: summary counts, issues (every non-new/unchanged row), items (first 200, items_truncated). Each item shows source {path, lang}, target {kind route|registry|media, locale, entity_type, entity_id, route_id, location} and warnings (LOCALE_MISMATCH).  Staff-only: X-Dev-Staff-Token + X-CSRF-Token from an allowed Origin (production: X-Prod-Staff-Token and the production CSRF token). Set baseUrl to the DEV API.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"csv\": \"{{redirectCsv}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// JSON-encode the (multi-line) CSV text so the body stays valid JSON.",
+                  "const body = JSON.parse(pm.request.body.raw.replace('\"{{redirectCsv}}\"', 'null'));",
+                  "body.csv = pm.variables.get('redirectCsv');",
+                  "pm.request.body.raw = JSON.stringify(body);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Save bracelet redirects",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{frontendOrigin}}"
+              },
+              {
+                "key": "X-Dev-Staff-Token",
+                "value": "{{devStaffAuthToken}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{devStaffCsrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/admin/redirects/import",
+            "description": "Saves approved 301 rows. Safe to repeat: identical mappings are reported unchanged and never duplicated (unique per normalised source + language). Default skip_invalid=false: if any row is invalid or conflicting, 409 REDIRECT_IMPORT_REJECTED with summary and issues, and nothing is saved. 200 returns import_batch_id, created and the same report as preview. Each import writes an audit event (redirect_import). Staff-only: X-Dev-Staff-Token + X-CSRF-Token from an allowed Origin (production: X-Prod-Staff-Token and the production CSRF token). Set baseUrl to the DEV API.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"rows\": [\n    {\n      \"old_url\": \"{{redirectOldUrlBg}}\",\n      \"new_url\": \"{{redirectNewUrlBg}}\",\n      \"http_status\": \"301\"\n    },\n    {\n      \"old_url\": \"{{redirectOldUrlEn}}\",\n      \"new_url\": \"{{redirectNewUrlEn}}\",\n      \"http_status\": \"301\"\n    }\n  ],\n  \"skip_invalid\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Save migration table (CSV, skip invalid rows)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{frontendOrigin}}"
+              },
+              {
+                "key": "X-Dev-Staff-Token",
+                "value": "{{devStaffAuthToken}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{devStaffCsrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/admin/redirects/import",
+            "description": "Imports every valid approved 301 row from redirectCsv and reports (does not save) skipped, invalid and conflicting rows. Small tables only; use a session for the full table. Re-running the same CSV creates nothing new (created: 0, rows unchanged). Staff-only: X-Dev-Staff-Token + X-CSRF-Token from an allowed Origin (production: X-Prod-Staff-Token and the production CSRF token). Set baseUrl to the DEV API.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"csv\": \"{{redirectCsv}}\",\n  \"skip_invalid\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// JSON-encode the (multi-line) CSV text so the body stays valid JSON.",
+                  "const body = JSON.parse(pm.request.body.raw.replace('\"{{redirectCsv}}\"', 'null'));",
+                  "body.csv = pm.variables.get('redirectCsv');",
+                  "pm.request.body.raw = JSON.stringify(body);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Verify saved redirect (admin)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{frontendOrigin}}"
+              },
+              {
+                "key": "X-Dev-Staff-Token",
+                "value": "{{devStaffAuthToken}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{devStaffCsrfToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/admin/redirects?url={{redirectLookupEnEncoded}}",
+            "description": "Shows the stored mapping for an old URL (normalised source path + lang, target owner/route/media, import batch) and resolves_to: where it redirects today. 404 when no mapping exists for that source. Staff-only: X-Dev-Staff-Token + X-CSRF-Token from an allowed Origin (production: X-Prod-Staff-Token and the production CSRF token). Set baseUrl to the DEV API."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set('redirectLookupBgEncoded', encodeURIComponent(pm.variables.get('redirectOldUrlBg')));",
+                  "pm.variables.set('redirectLookupEnEncoded', encodeURIComponent(pm.variables.get('redirectOldUrlEn')));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Lookup old URL - Bulgarian (public)",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/redirects/lookup?url={{redirectLookupBgEncoded}}",
+            "description": "Public, no auth. Pass the requested path with its query (absolute ssg.bg URLs also accepted), URL-encoded. Returns 301 with Location = absolute current URL (single hop) for imported mappings and for any previous URL of a product/content page; 200 {status:200,url} for a live page; 410 for a gone route; 404 otherwise; 400 for malformed URLs. Expected here: 301 to the Bulgarian bracelet."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set('redirectLookupBgEncoded', encodeURIComponent(pm.variables.get('redirectOldUrlBg')));",
+                  "pm.variables.set('redirectLookupEnEncoded', encodeURIComponent(pm.variables.get('redirectOldUrlEn')));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Lookup old URL - English via ?sl=en (public)",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/redirects/lookup?url={{redirectLookupEnEncoded}}",
+            "description": "Same legacy path with ?sl=en. Expected: 301 with Location on the English bracelet. Previous URLs of a page (A and B after A→B→C) also answer 301 straight to C, and C answers 200."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set('redirectLookupBgEncoded', encodeURIComponent(pm.variables.get('redirectOldUrlBg')));",
+                  "pm.variables.set('redirectLookupEnEncoded', encodeURIComponent(pm.variables.get('redirectOldUrlEn')));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Session: open",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) pm.collectionVariables.set('redirectSessionId', pm.response.json().session_id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{frontendOrigin}}"
+              },
+              {
+                "key": "X-Dev-Staff-Token",
+                "value": "{{devStaffAuthToken}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{devStaffCsrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/admin/redirects/sessions",
+            "description": "Full-table workflow (avoids HTTP 413): 1) open a session, 2) PUT the table in chunks of ≤5000 rows (1500 recommended), 3) GET the consolidated report, 4) import the session. Recommended: run `node apps/ssg-web-api/tools/redirect-table.mjs report <table.csv>` which does steps 1-3 and writes the full report to a JSON file; then `... import <session_id>`. Returns 201 {session_id}; the test script stores it in redirectSessionId. Staff-only (production: X-Prod-Staff-Token and the production CSRF token).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"label\": \"SSG-301-reviewed.csv\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Session: upload chunk",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.request.body.raw = JSON.stringify({ csv: pm.variables.get('redirectChunkCsv') });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{frontendOrigin}}"
+              },
+              {
+                "key": "X-Dev-Staff-Token",
+                "value": "{{devStaffAuthToken}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{devStaffCsrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/admin/redirects/sessions/{{redirectSessionId}}/chunks/{{redirectChunkIndex}}",
+            "description": "Uploads chunk redirectChunkIndex (0, 1, 2, ...) from redirectChunkCsv (CSV text with its own header line, ≤5000 rows); body may also be {rows:[...]}. Re-sending the same index replaces that chunk, so retries are safe. Returns rows in this chunk, number of chunks and total_rows. Row numbers in the report follow chunk order. Staff-only (production: X-Prod-Staff-Token and the production CSRF token).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"csv\": \"{{redirectChunkCsv}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Session: consolidated report",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{frontendOrigin}}"
+              },
+              {
+                "key": "X-Dev-Staff-Token",
+                "value": "{{devStaffAuthToken}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{devStaffCsrfToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/admin/redirects/sessions/{{redirectSessionId}}/report",
+            "description": "Validates every row of every chunk together and saves nothing. Duplicate sources and conflicting targets are detected across chunks and against mappings already saved. Returns ready_to_import, summary, by_code (counts per reason) and issues: every non-new/unchanged row with row (data row number, CSV line = row + 1), ref {chunk_index, chunk_row}, status, code, source {path, query, lang} and target. Same statuses and codes as preview. Staff-only (production: X-Prod-Staff-Token and the production CSRF token)."
+          },
+          "response": []
+        },
+        {
+          "name": "Session: import (strict)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{frontendOrigin}}"
+              },
+              {
+                "key": "X-Dev-Staff-Token",
+                "value": "{{devStaffAuthToken}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{devStaffCsrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/admin/redirects/sessions/{{redirectSessionId}}/import",
+            "description": "Re-validates the whole session on the server and saves it. Keep skip_invalid=false for the final import: if any row is invalid or conflicting it returns 409 REDIRECT_IMPORT_REJECTED with summary, by_code and issues, and nothing is saved. Re-importing is safe (identical mappings are unchanged, never duplicated). Staff-only (production: X-Prod-Staff-Token and the production CSRF token).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"skip_invalid\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
           },
           "response": []
         }

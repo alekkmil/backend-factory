@@ -76,17 +76,44 @@ immutable record, but responses use `PUBLIC_SITE_ORIGIN`; malformed URLs and
 incorrect policy paths remain unavailable. New policy publication still requires
 the current configured origin.
 
-Enable `OUTBOX_WORKER_ENABLED` and configure SMTP. Non-production mail subjects
-have `[DEV]` prefixes and require `MAIL_TO`. With `NODE_ENV=development`, SMTP
-sends to the stored intended recipient and BCCs `MAIL_TO`; matching addresses
-are deduplicated case-insensitively. Both copies contain the same single-use
-order-access link, so use controlled customer test inboxes and redeem it only
-once. Local/test SMTP and all private capture remain restricted to `MAIL_TO`.
-Production sends only to the stored actual recipient without the prefix and
-requires SMTP plus the outbox worker when checkout is enabled; local mail
-capture is prohibited. SMTP is at-least-once: a deterministic Message-ID does
-not guarantee provider-side deduplication. Rejection of any recipient fails
-the delivery for outbox retry; recipients already accepted may receive duplicates.
+Enable `OUTBOX_WORKER_ENABLED` and configure standard `SMTP_*` and `MAIL_FROM`
+for enquiries and staff payment notifications. Set `MAIL_TO` to a
+comma-separated list of staff addresses; duplicates are removed
+case-insensitively. Each verified payment queues a separate staff email per
+address, without a customer order-access link. Existing already-queued payments
+are not backfilled. The Bulgarian staff email includes purchased unit barcodes,
+model codes, customer contact and receiving details. New orders snapshot the
+staff product data at commitment; older orders use labelled current catalogue
+and stock data when snapshots are missing. Checkout does not currently collect
+selected sizes, invoice details, postal codes or separate delivery notes.
+Treat staff emails and any local captures as sensitive customer information.
+
+Customer payment confirmations, order-access links, and other customer order
+emails use `PURCHASE_SMTP_HOST`, `PURCHASE_SMTP_PORT`, `PURCHASE_SMTP_SECURE`,
+`PURCHASE_SMTP_USER`, `PURCHASE_SMTP_PASSWORD`, `PURCHASE_SMTP_FROM` and
+`PURCHASE_SMTP_REPLY_TO`. For the SSG account use `mail.ssg.bg`, port 587 with
+`PURCHASE_SMTP_SECURE=false` (STARTTLS is required), or port 465 with `true`
+(implicit TLS); configure the username as `sales`, From as `sales@ssg.bg` and
+Reply-To as `office@ssg.bg`. Both From and the SMTP envelope sender use
+`PURCHASE_SMTP_FROM`. Supply the password through the deployment secret
+environment. Optionally set `PURCHASE_SMTP_FROM_NAME` for the customer-visible
+sender name; it does not change the From address or SMTP envelope sender.
+Never guess or repeatedly test credentials: this provider blocks
+IPs after three failed logins in seven days. The outbox retries failed sends,
+so disable the worker and resolve authentication failures promptly.
+Verified-payment confirmations include the purchased product images from the
+order snapshot when their URLs match the configured media CDN. They still
+include the order details when an image is unavailable or blocked by the
+recipient's email client.
+
+Production checkout requires both SMTP configurations, `MAIL_TO`, and the
+outbox worker. Customer order SMTP does not fall back to standard SMTP if the
+purchase account is missing. Non-production subjects have `[DEV]` prefixes.
+Development SMTP sends to the intended recipient; standard enquiries also BCC
+`MAIL_TO`, but customer order emails and staff payment notifications do not.
+Local/test SMTP and private capture route to the first `MAIL_TO` address; use
+controlled test inboxes. SMTP is at-least-once: a deterministic Message-ID does
+not guarantee provider-side deduplication.
 
 #### Stock and payment policy
 
@@ -194,6 +221,18 @@ the Econt lookups below, not free-form `locality` or `office`. This changes the
 old free-form office quote contract; old office quotes must be recreated.
 Pickup has no delivery fields. The endpoint snapshots validated
 customer and cardholder details; do not send card numbers or security codes.
+Bulgarian national phone numbers such as `0888000000` are normalized to
+`+359888000000` for both buyer and recipient. The cardholder's
+`billingAddress` is limited to 50 characters. Delivery methods also accept an
+optional plain-text `receiving.deliveryNote` of up to 1000 characters;
+blank notes are omitted. The quote snapshots it, the customer order response
+returns it as `receiving.deliveryNote`, and the staff payment email includes
+it. Pickup does not accept a non-empty delivery note. Older orders cannot
+recover notes that were never saved.
+For address delivery, optional `receiving.postalCode` (up to 20 characters)
+and `receiving.addressSupplement` (up to 300 characters) are likewise
+snapshotted and shown in the customer order and staff email. They are not
+accepted for office delivery or pickup.
 
 For Econt office delivery:
 
@@ -210,7 +249,7 @@ For Econt office delivery:
    does not change delivery eligibility. Require a selected office before proceeding.
 3. Submit the locality `id` as `receiving.cityId` and office `code` as
    `receiving.officeCode`. The quote snapshots the provider's localized
-   locality, office name and address, plus the stable IDs. Order commitment
+   locality, office name, address and location type, plus the stable IDs. Order commitment
    checks the same immutable snapshot against Econt again. If the selection
    disappears, moves or its details change, recreate the quote.
 
@@ -516,7 +555,43 @@ dependencies fail explicitly rather than manufacturing available products.
 Batch lookup deduplicates IDs in first-occurrence order; unknown/hidden or
 untranslated IDs return `unavailable`, with no N+1 per-product database reads.
 
-Search example:
+#### Staff category ordering
+
+Staff use `GET /api/admin/catalogue/category-orders/:category` and
+`PUT /api/admin/catalogue/category-orders/:category` with the existing staff
+authentication. A category is an active `jewellery_type` dictionary code, or
+`necklaces_and_pendants` for the combined necklace and pendant page. `ring`
+means ordinary rings only; `engagement_ring` and `wedding_band` remain separate.
+The read returns `{category, version, items:[{ssg_code,name_bg,name_en,
+publication_status,jewellery_type}]}` in saved order; an unset list has version
+0. Replace it with:
+
+```json
+{
+  "request_id": "category-order-edit-unique-id",
+  "expected_version": 0,
+  "product_codes": ["SSG-EXAMPLE1", "SSG-EXAMPLE2"]
+}
+```
+
+Use the version just read and a fresh request ID for each edit; on a timeout,
+retry the identical request with the same ID. A stale version returns 409.
+Duplicate, unknown, unpublished/hidden or differently categorised products
+return 400 with `details.ssg_code` and `details.reason`; the old list is
+unchanged. An empty array restores ordinary ordering. Lists are limited to
+10,000 codes. Read again before editing, especially if a saved product has
+since become hidden or changed category.
+
+The public catalogue uses the shared order for `category=<category>` or the
+existing `jewellery_type=<type>` filter. Other active filters still apply.
+Explicit `sort=price_asc` or `price_desc` ignores the saved order. To replace a
+frontend merge of two responses, request one
+`GET /api/catalog?locale=bg&category=necklaces_and_pendants` (or `locale=en`)
+and render its paginated `items` in order. Subtype filtering can additionally
+use `jewellery_type=necklace` or `pendant`. The API is `no-store`; any separate
+storefront cache must refresh according to its own policy.
+
+#### Search
 
 ```http
 GET /api/search?locale=en&q=gold&product_page=1&content_page=1&page_size=24
@@ -525,10 +600,16 @@ GET /api/search?locale=en&q=gold&product_page=1&content_page=1&page_size=24
 `locale` and `q` are required. The trimmed NFC query is at most 200 characters;
 empty/whitespace queries return two empty groups without scanning the database.
 Page numbers default to 1; page size defaults to 24 and is limited to 100.
+There is no minimum nonempty query length (one character is accepted).
 Products match localized published names/descriptions using literal,
-case-insensitive substring matching, then the existing product projection.
+case-insensitive substring matching, public specifications, or an exact SSG
+model code with or without the `SSG-` prefix, then use the existing product
+projection. For English `ring`/`rings` and Bulgarian `пръстен`/`пръстени`,
+intentional word matches in product names precede incidental matches; both
+Bulgarian forms match the `пръстен` stem.
 The response contains `query`, `locale`, `products` and `content`; each group
-has `items`, `total`, `page` and `page_size`. Stable ID ordering and a
+has `items`, `total`, `page` and `page_size`. Stable ID ordering within each
+relevance group and a
 repeatable-read snapshot keep pages and counts consistent within each request.
 Search sends `X-Robots-Tag: noindex`.
 
@@ -783,7 +864,8 @@ adds `content_blocks` to each section. The HOME translation's ordered source
 blocks map as follows: block 0 to `hero`, block 1 to `consultation_stores`, and
 blocks 2 onward to `categories` (the current content has category copy followed
 by five category images). These blocks are projected with approved media URLs;
-they are separate from linked records/products/stores. `content` remains null.
+they are separate from linked records/products/stores. `content` remains null
+unless a section has independently configured content as described below.
 HOME `primary_image` is null in `/api/content/:id`; a category image must not be
 mistaken for a hero image. `/api/home` provides the mapped content directly, so
 no second HOME detail request is needed.
@@ -794,6 +876,32 @@ slides as `sections.find(section => section.key === "hero").slides`; absent
 configuration returns `[]`. Existing `content_blocks` and all links are retained.
 The frontend should render configured slides as the carousel; block 0 remains
 available as shared/fallback copy, not an additional slide.
+
+The Home heritage section accepts independent BG/EN heading and body in
+`special_data.heritage`, without editing the About page. Add the following
+property to the existing `special_data` in a fresh full-preservation
+`PUT /api/admin/website/content/home` (retain `kind`, `section_keys`, other
+special data, translations and links, and use the fresh `updated_at`):
+
+```json
+"heritage": {
+  "bg": {
+    "heading": "Зад бижутата",
+    "body": "Опознайте хората, вдъхновението и вниманието към детайла, които стоят зад Sea of Silver & Gold."
+  },
+  "en": {
+    "heading": "Behind the jewellery",
+    "body": "Meet the people and discover the inspiration and attention to detail behind Sea of Silver & Gold."
+  }
+}
+```
+
+Both locales are required if configured; headings are limited to 250
+characters and bodies to 3000. The renderer reads the selected locale from
+`sections.find(section => section.key === "heritage").content.heading` and
+`.body`. If not configured, `content` remains null. Existing `links` and
+`content_blocks` are unchanged. Deployment and publishing the example values
+are separate operations.
 
 To attach two slides, add this property to the **existing** `special_data`
 object of a fresh full-preservation HOME PUT (keep `kind` and `section_keys`).
@@ -1322,6 +1430,30 @@ Each provider requires `id`, `category` (`analytics`/`marketing`), `name`,
 configuring cookies. These writes do not invent consent choices or policy text.
 
 ### Catalogue draft editing, visibility and reviewed-media registration
+
+#### Complete the set
+
+The admin detail `draft.related_set_product_ids` is an ordered array of up to
+five distinct jewellery product UUIDs. The owning product must be jewellery;
+each target must exist and cannot be the owner. Links are directional, and
+targets may be drafts or hidden. In `PATCH /api/admin/catalogue/:id/draft`,
+omit the field to preserve the selection, send an ordered array to replace or
+reorder it, or send `[]` to clear it. Saving only changes the draft; publish
+the draft through `POST /api/admin/catalogue/:id/publish` to make it public.
+
+`GET /api/products/:id?locale=bg|en` returns `complete_the_set`, an array in
+the saved order containing the existing product-card shape: `id`, `name`,
+`locale`, `url`, `primary_image`, and `commercial_result` (including
+`display_price`, `primary_action`, fulfilment options and `can_submit_order`).
+Other existing summary fields are also present. The selection is shared by
+both locales; unpublished or hidden targets are excluded. Each piece keeps
+its own price and purchase eligibility. Existing `related_products` is
+unchanged. Frontends should hide the section when the array is empty and use
+the title „Допълнете комплекта“ / “Complete the set” above Similar jewellery.
+
+The additive `20261127120000_add_revision_set_products` migration is required.
+Existing products start with empty selections; no existing related links are
+reinterpreted.
 
 #### Model display price without inventory
 

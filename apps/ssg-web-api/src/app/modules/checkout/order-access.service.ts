@@ -15,12 +15,12 @@ import {
 import { TransactionService } from '../../common/transactions/transaction.service';
 import { PrismaService } from '../../database/prisma.service';
 import type { OrderAccessRequestDto } from './order-access.dto';
-import { paymentHold } from './payment-hold';
+import { effectiveAttempt, paymentHold } from './payment-hold';
 
 const ACCESS_COOKIE = 'ssg_order_access';
 const ORDER_VIEW_INCLUDE = {
   from_OrderLine_orderId: { orderBy: { sortOrder: 'asc' } },
-  bankPaymentAttempt: true,
+  bankPaymentAttempts: true,
 } satisfies Prisma.OrderInclude;
 
 function jsonObject(value: Prisma.JsonValue): Prisma.JsonObject {
@@ -199,12 +199,13 @@ export class OrderAccessService {
         unitPriceMinor: item.unitPriceMinor,
       };
     });
-    const paid = order.bankPaymentAttempt?.outcome === 'paid';
+    const attempt = effectiveAttempt(order.bankPaymentAttempts);
+    const paid = attempt?.outcome === 'paid';
     return {
       orderNumber: order.number,
       createdAt: order.createdAt.toISOString(),
       locale: order.locale,
-      hold: paymentHold(order.paymentHoldExpiresAt, order.paymentHoldExpiredAt, order.bankPaymentAttempt),
+      hold: paymentHold(order.paymentHoldExpiresAt, order.paymentHoldExpiredAt, attempt),
       items,
       money: {
         currency: order.currency,
@@ -214,9 +215,9 @@ export class OrderAccessService {
       },
       payment: paid
         ? { outcome: 'paid', bankVerified: true,
-            verifiedPaidMinor: order.bankPaymentAttempt?.amount.mul(100).toNumber() }
-        : { outcome: order.bankPaymentAttempt?.outcome ?? 'pending',
-            bankVerified: order.bankPaymentAttempt?.outcome === 'failed' },
+            verifiedPaidMinor: attempt?.amount.mul(100).toNumber() }
+        : { outcome: attempt?.outcome ?? 'pending',
+            bankVerified: !!attempt && attempt.outcome !== 'pending' },
       receiving: {
         method: receiving.method,
         country: receiving.country,
@@ -224,6 +225,12 @@ export class OrderAccessService {
         ...(typeof receiving.phone === 'string' ? { phone: receiving.phone } : {}),
         ...(typeof receiving.locality === 'string' ? { locality: receiving.locality } : {}),
         ...(typeof receiving.address === 'string' ? { address: receiving.address } : {}),
+        ...(typeof receiving.postalCode === 'string' && receiving.postalCode
+          ? { postalCode: receiving.postalCode } : {}),
+        ...(typeof receiving.addressSupplement === 'string' && receiving.addressSupplement
+          ? { addressSupplement: receiving.addressSupplement } : {}),
+        ...(typeof receiving.deliveryNote === 'string' && receiving.deliveryNote
+          ? { deliveryNote: receiving.deliveryNote } : {}),
         ...(typeof receiving.office === 'string' ? { office: receiving.office } : {}),
         ...(typeof receiving.officeAddress === 'string' ? { officeAddress: receiving.officeAddress } : {}),
         ...(typeof receiving.cityId === 'string' ? { cityId: receiving.cityId } : {}),

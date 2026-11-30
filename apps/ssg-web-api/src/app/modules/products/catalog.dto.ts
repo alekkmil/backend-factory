@@ -63,6 +63,12 @@ export class CatalogQueryDto extends SpecificationQueryDto {
   jewellery_type?: string;
 
   @IsOptional()
+  @Transform(({ value }) => normalizeCode(value))
+  @IsString()
+  @Length(1, 80)
+  category?: string;
+
+  @IsOptional()
   @IsUUID()
   selection_id?: string;
 

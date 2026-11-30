@@ -1,7 +1,16 @@
 import { Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy } from '@nestjs/common';
 import { PrismaService } from '../../database/prisma.service';
+import { Prisma } from '../../../generated/prisma/client';
 import { TransactionService } from '../../common/transactions/transaction.service';
 import { StockPublicationService } from '../../common/stock-facts/stock-publication.service';
+
+/** Attempts that keep the reservation: unresolved, paid, legacy failed, or under staff review. */
+const RESERVATION_RETAINING_ATTEMPT = {
+  OR: [
+    { outcome: { in: ['pending', 'paid', 'failed'] } },
+    { manualReviewRequired: true },
+  ],
+} satisfies Prisma.BankPaymentAttemptWhereInput;
 
 @Injectable()
 export class PaymentHoldExpiryService implements OnApplicationBootstrap, OnModuleDestroy {
@@ -56,7 +65,8 @@ export class PaymentHoldExpiryService implements OnApplicationBootstrap, OnModul
         sandbox: false,
         paymentHoldExpiresAt: { lte: new Date() },
         paymentHoldExpiredAt: null,
-        bankPaymentAttempt: { is: null },
+        // No attempt, or every attempt was confirmed cancelled/declined (retry window over).
+        bankPaymentAttempts: { none: RESERVATION_RETAINING_ATTEMPT },
       },
       orderBy: [{ paymentHoldExpiresAt: 'asc' }, { id: 'asc' }],
       select: { id: true },
@@ -75,14 +85,15 @@ export class PaymentHoldExpiryService implements OnApplicationBootstrap, OnModul
         where: { id: candidate.id },
         select: {
           status: true, sandbox: true, paymentHoldExpiresAt: true, paymentHoldExpiredAt: true,
-          attentionCodes: true, bankPaymentAttempt: { select: { id: true } },
+          attentionCodes: true,
+          bankPaymentAttempts: { where: RESERVATION_RETAINING_ATTEMPT, select: { id: true } },
           from_Acceptance_orderId: { select: { id: true } },
           from_PaymentOperation_orderId: { select: { id: true }, take: 1 },
         },
       });
       const now = new Date();
       if (!order || order.sandbox || order.paymentHoldExpiredAt || !order.paymentHoldExpiresAt ||
-        order.paymentHoldExpiresAt > now || order.bankPaymentAttempt) return false;
+        order.paymentHoldExpiresAt > now || order.bankPaymentAttempts.length > 0) return false;
 
       const fingerprints = new Map<string, string>();
       for (const id of productIds) fingerprints.set(id, await this.publication.fingerprint(tx, id));

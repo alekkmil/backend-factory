@@ -17,7 +17,7 @@ const DICTIONARY_SELECT = {
   code: true, group: true, active: true, appliesTo: true,
 } satisfies Prisma.DictionaryEntrySelect;
 const TRANSLATIONS_SELECT = {
-  locale: true, name: true, description: true,
+  locale: true, name: true, slug: true, description: true,
   seoTitle: true, seoDescription: true, ogImageId: true,
 } satisfies Prisma.ProductTranslationSelect;
 const REVISION_SELECT = {
@@ -29,6 +29,9 @@ const REVISION_SELECT = {
   pickupLocationCodes: true, mediaReleaseId: true, changeReason: true, changeNote: true,
   mediaReleaseIdRelation: { select: { productId: true, approved: true } },
   from_ProductTranslation_revisionId: { select: TRANSLATIONS_SELECT },
+  from_RevisionSetProduct_revisionId: {
+    orderBy: { sortOrder: 'asc' }, select: { relatedProductId: true },
+  },
   from_RevisionMaterial_revisionId: {
     orderBy: { id: 'asc' },
     select: {
@@ -66,6 +69,7 @@ export async function cloneProductRevisionToDraft(
       from_RevisionMaterial_revisionId: true,
       from_RevisionGemstone_revisionId: true,
       from_RevisionImage_revisionId: true,
+      from_RevisionSetProduct_revisionId: true,
     },
   });
   if (!source || source.productId !== productId || source.state !== 'published') {
@@ -130,15 +134,31 @@ export async function cloneProductRevisionToDraft(
       },
     });
   }
+  await transaction.revisionSetProduct.createMany({
+    data: source.from_RevisionSetProduct_revisionId.map((link) => ({
+      revisionId: created.id, relatedProductId: link.relatedProductId, sortOrder: link.sortOrder,
+    })),
+  });
   return created;
 }
 
 export function catalogueSlugPreview(title: string | null, locale: Locale): string | null {
   if (!title) return null;
-  const slug = title.trim().normalize('NFC').toLowerCase()
-    .replace(locale === 'bg' ? /[^а-яѝ0-9]+/g : /[^a-z0-9]+/g, '-')
+  const normalized = title.trim().toLowerCase().normalize('NFD')
+    .replace(/([a-z])\p{M}+/gu, '$1').normalize('NFC');
+  const slug = normalized
+    .replace(locale === 'bg' ? /[^а-яѝa-z0-9]+/g : /[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
   return slug || null;
+}
+
+export function cataloguePublicationSlug(
+  title: string | null,
+  locale: Locale,
+  previous: { name: string | null; slug: string | null } | undefined,
+): string | null {
+  return previous?.name === title && previous.slug
+    ? previous.slug : catalogueSlugPreview(title, locale);
 }
 
 @Injectable()
@@ -247,11 +267,13 @@ export class CatalogueAdminService {
       const draft = revision ? this.draft(product.productType, revision) : null;
       const currentTexts = product.currentRevisionIdRelation?.from_ProductTranslation_revisionId;
       const titleSlugs = {
-        bg: catalogueSlugPreview(
+        bg: cataloguePublicationSlug(
           draft ? draft.name_bg : currentTexts?.find((text) => text.locale === 'bg')?.name ?? null, 'bg',
+          currentTexts?.find((text) => text.locale === 'bg'),
         ),
-        en: catalogueSlugPreview(
+        en: cataloguePublicationSlug(
           draft ? draft.name_en : currentTexts?.find((text) => text.locale === 'en')?.name ?? null, 'en',
+          currentTexts?.find((text) => text.locale === 'en'),
         ),
       };
       const slug = {
@@ -292,6 +314,7 @@ export class CatalogueAdminService {
     const bg = revision.from_ProductTranslation_revisionId.find((text) => text.locale === 'bg');
     const en = revision.from_ProductTranslation_revisionId.find((text) => text.locale === 'en');
     return {
+      related_set_product_ids: revision.from_RevisionSetProduct_revisionId.map((link) => link.relatedProductId),
       seo_translations: revision.from_ProductTranslation_revisionId.map((text) => ({
         locale: text.locale,
         seo_title: text.seoTitle,
