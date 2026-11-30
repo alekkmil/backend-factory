@@ -2,6 +2,19 @@ import type { Locale } from '../../../generated/prisma/enums';
 
 /** Hosts of the legacy/production site whose URLs are accepted as same-site sources/targets. */
 export const LEGACY_SITE_HOSTS = ['ssg.bg', 'www.ssg.bg'];
+/** The canonical public host; http:// and www. variants are handled by the HTTPS/canonical-host rule. */
+export const CANONICAL_SITE_HOST = 'ssg.bg';
+
+/** Marketing/click tracking parameters: never part of a redirect key. */
+const TRACKING_PARAMETERS = new Set([
+  'gclid', 'gbraid', 'wbraid', 'dclid', 'fbclid', 'msclkid', 'yclid', 'igshid', 'srsltid',
+  'mc_cid', 'mc_eid', '_ga', '_gl',
+]);
+
+export function isTrackingParameter(name: string): boolean {
+  const key = name.toLowerCase();
+  return key.startsWith('utm_') || TRACKING_PARAMETERS.has(key);
+}
 
 export interface RedirectRowInput {
   old_url: string;
@@ -12,10 +25,18 @@ export interface RedirectRowInput {
 export type SourceLang = Locale | '*';
 
 export interface RedirectSource {
-  /** Decoded, NFC, duplicate slashes collapsed, no trailing slash (except "/"), no query. */
+  /** Decoded, NFC, duplicate slashes collapsed, no trailing slash (except "/"). */
   path: string;
+  /**
+   * Canonical functional query: every parameter except tracking ones (utm_*, gclid, fbclid, ...),
+   * sorted by name then value, sl lower-cased. '' when there is none.
+   * dispatch=pages.view&page_id=44 and dispatch=_no_page are different sources.
+   */
+  query: string;
   /** From ?sl= first, otherwise the /bg or /en prefix, otherwise language-neutral. */
   lang: SourceLang;
+  /** https://ssg.bg (or a relative URL); false for http:// or www. variants. */
+  canonicalHost: boolean;
 }
 
 export type RedirectTarget =
@@ -23,8 +44,11 @@ export type RedirectTarget =
   | { kind: 'media'; url: string; objectKey: string };
 
 export class RedirectUrlError extends Error {
-  constructor(readonly code: string) {
+  readonly code: string;
+
+  constructor(code: string) {
     super(code);
+    this.code = code;
   }
 }
 
@@ -75,29 +99,52 @@ function stripTrailingSlash(path: string): string {
   return path.length > 1 ? path.replace(/\/+$/, '') || '/' : path;
 }
 
-function pathLocale(path: string): Locale | null {
+export function pathLocale(path: string): Locale | null {
   if (path === '/en' || path.startsWith('/en/')) return 'en';
   if (path === '/bg' || path.startsWith('/bg/')) return 'bg';
   return null;
 }
 
 /**
- * Normalises an old (legacy) URL into the lookup key. The language parameter is read before
- * normalisation; every other query parameter (sort_by, layout, items_per_page, dispatch, ...)
- * is dropped. Used identically for import and for public lookup.
+ * Normalises an old (legacy) URL into the lookup key. The language parameter is read first and
+ * selects the language; tracking parameters are ignored; functional parameters (dispatch,
+ * page_id, sort_by, ...) stay part of the key. Used identically for import and for public lookup.
  */
 export function parseRedirectSource(raw: string, siteHosts: string[]): RedirectSource {
   const { url, siteHost } = splitUrl(raw, siteHosts, 'SOURCE');
   if (!siteHost) throw new RedirectUrlError('SOURCE_HOST_INVALID');
-  const sl = url.searchParams.get('sl');
-  let lang: Locale | null = null;
-  if (sl !== null) {
-    const value = sl.trim().toLowerCase();
-    if (value !== 'bg' && value !== 'en') throw new RedirectUrlError('SOURCE_LANGUAGE_INVALID');
-    lang = value;
+  const languages = url.searchParams.getAll('sl').map((value) => value.trim().toLowerCase());
+  if (languages.length > 1 || languages.some((value) => value !== 'bg' && value !== 'en')) {
+    throw new RedirectUrlError('SOURCE_LANGUAGE_INVALID');
   }
+  const sl = (languages[0] ?? null) as Locale | null;
+  const parameters: [string, string][] = [];
+  for (const [name, value] of url.searchParams) {
+    if (isTrackingParameter(name)) continue;
+    parameters.push(name === 'sl' ? ['sl', value.trim().toLowerCase()] : [name, value.normalize('NFC')]);
+  }
+  parameters.sort(([leftName, leftValue], [rightName, rightValue]) =>
+    leftName < rightName ? -1 : leftName > rightName ? 1
+      : leftValue < rightValue ? -1 : leftValue > rightValue ? 1 : 0);
+  const query = new URLSearchParams(parameters).toString();
+  if (query.length > 1000) throw new RedirectUrlError('SOURCE_URL_INVALID');
   const path = stripTrailingSlash(decodePath(url.pathname, 'SOURCE_URL_INVALID'));
-  return { path, lang: lang ?? pathLocale(path) ?? '*' };
+  const relative = raw.trim().startsWith('/') && !raw.trim().startsWith('//');
+  return {
+    path,
+    query,
+    lang: sl ?? pathLocale(path) ?? '*',
+    canonicalHost: relative || (url.protocol === 'https:' && url.host.toLowerCase() === CANONICAL_SITE_HOST),
+  };
+}
+
+/**
+ * A query consisting only of a redundant sl (same language as the /bg|/en prefix) may fall back
+ * to the plain path: /en/x?sl=en is the same page as /en/x.
+ */
+export function redundantLanguageFallback(source: RedirectSource): string | null {
+  const locale = pathLocale(source.path);
+  return locale && source.query === `sl=${locale}` ? '' : null;
 }
 
 /** A same-site page path or an absolute URL on the configured media CDN. */

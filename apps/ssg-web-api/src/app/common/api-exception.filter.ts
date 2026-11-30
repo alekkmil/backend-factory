@@ -106,6 +106,16 @@ export class ApiExceptionFilter implements ExceptionFilter {
         body.details = { ssg_code: code, reason };
       }
     }
+    // Staff-only redirect import rejection: return the validation report the admin must fix.
+    if (status === HttpStatus.CONFLICT && body.code === 'REDIRECT_IMPORT_REJECTED') {
+      const report: Record<string, unknown> = {};
+      for (const key of ['summary', 'by_code', 'issues']) {
+        const value = customBody?.get(key);
+        if (value !== undefined && typeof value === 'object') report[key] = value;
+      }
+      response.status(status).json({ ...body, ...report });
+      return;
+    }
     response.status(status).json(body);
   }
 

@@ -601,8 +601,10 @@ model PublicRoute {
 /// fixed path, so later URL changes of that page are followed automatically.
 model RedirectRule {
   id              String             @id @default(uuid()) @db.Uuid
-  /// Decoded, NFC, no trailing slash, no query (see redirect-url.ts).
+  /// Decoded, NFC, no trailing slash (see redirect-url.ts).
   sourcePath      String             @db.VarChar(1000)
+  /// Canonical functional query (tracking parameters removed, sorted, sl lower-cased); '' if none.
+  sourceQuery     String             @default("") @db.VarChar(1000)
   /// 'bg' | 'en' from ?sl= or the /bg|/en prefix, '*' when language-neutral (e.g. images).
   sourceLang      String             @db.VarChar(2)
   targetKind      RedirectTargetKind
@@ -619,9 +621,32 @@ model RedirectRule {
   targetProduct   Product?           @relation(fields: [targetProductId], references: [id], onDelete: Restrict)
   targetContent   ContentRecord?     @relation(fields: [targetContentId], references: [id], onDelete: Restrict)
 
-  @@unique([sourcePath, sourceLang])
+  @@unique([sourcePath, sourceQuery, sourceLang])
   @@index([targetProductId])
   @@index([targetContentId])
+}
+
+/// Staged validation of a large redirect table uploaded in chunks; one consolidated report.
+model RedirectImportSession {
+  id            String                 @id @default(uuid()) @db.Uuid
+  label         String?                @db.VarChar(200)
+  createdById   String?                @db.Uuid
+  createdAt     DateTime               @default(now()) @db.Timestamptz(3)
+  importedAt    DateTime?              @db.Timestamptz(3)
+  importBatchId String?                @db.Uuid
+  chunks        RedirectImportChunk[]
+}
+
+model RedirectImportChunk {
+  sessionId  String                @db.Uuid
+  chunkIndex Int
+  rowCount   Int
+  /// [{old_url,new_url,http_status}] exactly as uploaded.
+  rows       Json
+  updatedAt  DateTime              @updatedAt @db.Timestamptz(3)
+  session    RedirectImportSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@id([sessionId, chunkIndex])
 }
 
 enum RedirectTargetKind {
