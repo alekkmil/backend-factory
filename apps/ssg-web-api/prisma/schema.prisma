@@ -837,7 +837,7 @@ model Order {
   from_PaymentOperation_orderId  PaymentOperation[] @relation("PaymentOperation_orderId")
   from_AccessGrant_orderId       AccessGrant[]      @relation("AccessGrant_orderId")
   sandboxPaymentAttempt          SandboxPaymentAttempt?
-  bankPaymentAttempt             BankPaymentAttempt?
+  bankPaymentAttempts            BankPaymentAttempt[]
 
   @@unique([number])
   @@index([guestId, createdAt])
@@ -926,12 +926,19 @@ model SandboxPaymentEvent {
 enum BankPaymentOutcome {
   pending
   paid
+  /// Legacy/technical final failure; never retryable, staff review.
   failed
+  /// Bank confirmed the payment was not completed (customer cancel / Back).
+  cancelled
+  /// Bank issued a signed decline.
+  declined
 }
 
 model BankPaymentAttempt {
   id                   String             @id @default(uuid()) @db.Uuid
-  orderId              String             @unique @db.Uuid
+  orderId              String             @db.Uuid
+  /// 1-based attempt counter per order; at most one attempt per order is pending (DB trigger).
+  attemptNumber        Int                @default(1)
   gatewaySequence      BigInt             @unique @default(autoincrement())
   bankOrder            String             @db.VarChar(6)
   terminal             String             @db.VarChar(8)
@@ -954,6 +961,7 @@ model BankPaymentAttempt {
   order                Order              @relation(fields: [orderId], references: [id], onDelete: Restrict)
   events               BankPaymentEvent[]
 
+  @@unique([orderId, attemptNumber])
   @@index([terminal, bankOrder, createdAt])
   @@index([outcome, nextReconcileAt])
   @@index([outcome, notificationQueuedAt, updatedAt])

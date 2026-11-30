@@ -151,10 +151,12 @@ export class CheckoutOrderNotificationService {
         where: { id: message.orderId },
         include: {
           from_OrderLine_orderId: { orderBy: { sortOrder: 'asc' } },
-          bankPaymentAttempt: true,
+          bankPaymentAttempts: true,
         },
       });
-      const attempt = order?.bankPaymentAttempt;
+      const attempt = order?.bankPaymentAttempts.find(
+        (candidate) => payment && candidate.id === payload.payment_attempt_id,
+      );
       if (!order || order.sandbox || object(order.customer).email !== message.recipientSnapshot ||
           (payment && (order.locale !== message.locale || !attempt ||
             attempt.id !== payload.payment_attempt_id ||
