@@ -114,9 +114,10 @@ export class EnquiryService {
           }, HttpStatus.TOO_MANY_REQUESTS);
         }
         const settings = await transaction.shopSettings.findUnique({
-          where: { id: 1 }, select: { coordinatorEmail: true },
+          where: { id: 1 }, select: { coordinatorEmails: true },
         });
-        if (!settings?.coordinatorEmail || !isEmail(settings.coordinatorEmail)) {
+        const recipients = (settings?.coordinatorEmails ?? []).filter((email) => isEmail(email));
+        if (!recipients.length) {
           this.logger.warn('Enquiry notification recipient is not configured');
           throw new ServiceUnavailableException({
             code: 'CONFIGURATION_UNAVAILABLE', message_key: 'errors.configuration_unavailable',
@@ -133,13 +134,17 @@ export class EnquiryService {
           },
           select: { id: true },
         });
-        await this.outbox.enqueue(transaction, {
-          dedupeKey: `inquiry_received:${inquiry.id}`,
-          kind: 'inquiry_received', inquiryId: inquiry.id,
-          recipientSnapshot: settings.coordinatorEmail, locale: input.language,
-          templateVersion: 'inquiry-v1',
-          payload: { kind: 'inquiry_received', inquiry_id: inquiry.id },
-        });
+        // One message per recipient, so a failure for one address never blocks the others.
+        for (const recipient of recipients) {
+          const recipientHash = createHash('sha256').update(recipient.toLowerCase()).digest('hex');
+          await this.outbox.enqueue(transaction, {
+            dedupeKey: `inquiry_received:${inquiry.id}:${recipientHash}`,
+            kind: 'inquiry_received', inquiryId: inquiry.id,
+            recipientSnapshot: recipient, locale: input.language,
+            templateVersion: 'inquiry-v1',
+            payload: { kind: 'inquiry_received', inquiry_id: inquiry.id },
+          });
+        }
         await transaction.auditEvent.create({
           data: {
             guestId, action: 'inquiry_received', subjectType: 'Inquiry',

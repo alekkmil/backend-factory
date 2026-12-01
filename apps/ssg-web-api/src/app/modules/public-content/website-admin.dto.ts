@@ -182,8 +182,17 @@ export class WebsiteSettingsDto extends WebsiteWriteDto {
   @IsObject()
   cookie_config?: Prisma.JsonObject;
 
+  /** Legacy single recipient; null clears all recipients. Use coordinator_emails instead. */
   @ValidateIf((_, value: unknown) => value !== undefined && value !== null)
   @IsEmail()
   @MaxLength(320)
   coordinator_email?: string | null;
+
+  /** Staff recipients of enquiry notifications; [] clears them. */
+  @ValidateIf((_, value: unknown) => value !== undefined)
+  @IsArray()
+  @ArrayMaxSize(20)
+  @IsEmail({}, { each: true })
+  @MaxLength(320, { each: true })
+  coordinator_emails?: string[];
 }

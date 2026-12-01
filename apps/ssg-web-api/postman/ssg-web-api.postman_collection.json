@@ -944,7 +944,7 @@
               "options": { "raw": { "language": "json" } }
             },
             "url": "{{baseUrl}}/api/enquiries",
-            "description": "Bootstrap a guest first and retain its Secure cookie. Requires name, email and international phone for every request type. Message can be empty or omitted. Requires server-configured coordinatorEmail. Returns 201/new or 200/same-payload replay; changed payload with the same request ID returns 409. Keep opening_action/origin_route_id/origin_entity fixed when topic changes; context holds the final service or fixed product UUID. Similar requests require published jewellery product context. Notifications use configured SMTP or private capture. NODE_ENV=development SMTP sends to the intended staff recipient and BCCs MAIL_TO; local/test SMTP and private capture route only to MAIL_TO. Non-production subjects use [DEV]."
+            "description": "Bootstrap a guest first and retain its Secure cookie. Requires name, email and international phone for every request type. Message can be empty or omitted. Requires at least one coordinator_emails recipient in website settings; each recipient gets its own notification. Returns 201/new or 200/same-payload replay; changed payload with the same request ID returns 409. Keep opening_action/origin_route_id/origin_entity fixed when topic changes; context holds the final service or fixed product UUID. Similar requests require published jewellery product context. Notifications use configured SMTP or private capture. NODE_ENV=development SMTP sends to the intended staff recipient and BCCs MAIL_TO; local/test SMTP and private capture route only to MAIL_TO. Non-production subjects use [DEV]."
           },
           "response": []
         },
@@ -1863,7 +1863,7 @@
               "options": { "raw": { "language": "json" } }
             },
             "url": "{{baseUrl}}/api/admin/website/settings",
-            "description": "Read version first. Referenced store must exist with valid BG/EN data. Optional coordinator_email is private and never returned by public contacts. Commercial settings are not editable here."
+            "description": "Read version first. Referenced store must exist with valid BG/EN data. Optional coordinator_emails (array, max 20, [] clears) sets the private enquiry notification recipients; legacy coordinator_email (single, null clears) is still accepted but not together with coordinator_emails. Never returned by public contacts. Commercial settings are not editable here."
           },
           "response": []
         },
