@@ -116,7 +116,7 @@ describe('redirect lookup', () => {
   });
 
   it('/bg/magazini/ and /bg/magazini/?sl=en resolve to their own boutique pages', async () => {
-    assert.deepEqual(await service.lookup('/bg/magazini/'), { status: 301, location: site('/магазини') });
+    assert.deepEqual(await service.lookup('/bg/magazini/'), { status: 301, location: site('/бутици') });
     assert.deepEqual(await service.lookup('/bg/magazini/?sl=en'), { status: 301, location: site('/en/boutiques') });
   });
 });
@@ -125,6 +125,19 @@ describe('redirect preview', () => {
   const service = new RedirectService(fakeDatabase([]), config);
   const row = (old_url: string, new_url: string) => ({ old_url, new_url, http_status: '301' });
 
+  it('recognises the crosses and boutiques targets', async () => {
+    const report = await service.preview([
+      row('https://ssg.bg/bg/medaloni/kryst-s-diamanti/', 'https://ssg.bg/бижута/кръстове'),
+      row('https://ssg.bg/bg/medaloni/kryst-s-diamanti/?sl=en', 'https://ssg.bg/en/jewelry/crosses'),
+      row('https://ssg.bg/bg/stores/', 'https://ssg.bg/бутици'),
+    ]);
+    assert.deepEqual((report.items ?? []).map((item) => [item.status, item.target?.location]), [
+      ['new', site('/бижута/кръстове')],
+      ['new', site('/en/jewelry/crosses')],
+      ['new', site('/бутици')],
+    ]);
+  });
+
   it('classifies homepage, query and boutique rows', async () => {
     const report = await service.preview([
       row('http://www.ssg.bg/', 'https://ssg.bg/'),
@@ -132,10 +145,10 @@ describe('redirect preview', () => {
       row('https://ssg.bg/en/', 'https://ssg.bg/en/'),
       row('https://ssg.bg/index.php?dispatch=pages.view&page_id=44', 'https://ssg.bg/контакти'),
       row('https://ssg.bg/index.php?dispatch=other', 'https://ssg.bg/en/contact'),
-      row('https://ssg.bg/bg/magazini/', 'https://ssg.bg/магазини'),
+      row('https://ssg.bg/bg/magazini/', 'https://ssg.bg/бутици'),
       row('https://ssg.bg/bg/magazini/?sl=en', 'https://ssg.bg/en/boutiques'),
-      row('http://ssg.bg/bg/magazini/', 'https://ssg.bg/магазини'),
-      row('https://ssg.bg/bg/old-boutiques/', 'https://ssg.bg/бутици'),
+      row('http://ssg.bg/bg/magazini/', 'https://ssg.bg/бутици'),
+      row('https://ssg.bg/bg/old-boutiques/', 'https://ssg.bg/магазини'),
     ]);
     const outcome = (report.items ?? []).map((item) => [item.status, item.code ?? null]);
     assert.deepEqual(outcome, [
