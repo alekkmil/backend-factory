@@ -56,6 +56,9 @@ const HOME_SECTIONS = [
   'consultation_stores',
   'footer',
 ] as const;
+/** Catalogue, six categories, gemstones hub and all publications (one BG/EN pair each). */
+const SITEMAP_LISTING_ROUTE_IDS = ['R002', 'R003', 'R005', 'R006', 'R004', 'R007', 'R016', 'R026', 'R081'] as const;
+
 const NON_INDEXABLE_PATHS = new Set(
   routeRegistry
     .filter((route) =>
@@ -1457,31 +1460,28 @@ export class PublicContentService {
         }
       }
 
-      for (const row of storeRows) {
-        const storeRoute = route(row.code === 'sofia' ? 'R065' : 'R066');
-        if (!storeRoute)
-          unavailable('ROUTE_CONFLICT', 'errors.route_unavailable');
-        await this.storeDto(transaction, row, 'bg');
-        await this.storeDto(transaction, row, 'en');
-        const hasBg = !(await isAlreadyRouted(storeRoute.bg, 'bg'));
-        const hasEn = !(await isAlreadyRouted(storeRoute.en, 'en'));
-        for (const locale of ['bg', 'en'] as const) {
-          if ((locale === 'bg' && !hasBg) || (locale === 'en' && !hasEn)) {
-            continue;
-          }
-          entries.push({
-            id: this.staticCursorId(`${storeRoute.id}:${locale}`),
-            value: {
-              url: routeUrl(storeRoute[locale], origin),
-              locale,
-              alternates: {
-                bg: hasBg ? routeUrl(storeRoute.bg, origin) : null,
-                en: hasEn ? routeUrl(storeRoute.en, origin) : null,
-              },
-              lastmod: null,
-            },
-          });
-        }
+      // Boutiques are presented on the localized boutique lists; the standalone Sofia/Nessebar
+      // pages (R065/R066) are not in the sitemap unless dedicated pages are implemented.
+    }
+
+    // Frontend-rendered listing pages with no CMS record: catalogue, categories, gemstones and
+    // all publications. A CMS route at the same path is already listed, so it is not repeated.
+    for (const id of SITEMAP_LISTING_ROUTE_IDS) {
+      const listing = route(id);
+      if (!listing) unavailable('ROUTE_CONFLICT', 'errors.route_unavailable');
+      const hasBg = !(await isAlreadyRouted(listing.bg, 'bg'));
+      const hasEn = !(await isAlreadyRouted(listing.en, 'en'));
+      for (const locale of ['bg', 'en'] as const) {
+        if ((locale === 'bg' && !hasBg) || (locale === 'en' && !hasEn)) continue;
+        entries.push({
+          id: this.staticCursorId(`${id}:${locale}`),
+          value: {
+            url: routeUrl(listing[locale], origin),
+            locale,
+            alternates: { bg: routeUrl(listing.bg, origin), en: routeUrl(listing.en, origin) },
+            lastmod: null,
+          },
+        });
       }
     }
 

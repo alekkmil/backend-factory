@@ -12,7 +12,11 @@ import type {
   ProductType,
   StockStatus,
 } from "../../../generated/prisma/enums";
-import { CommercialEvaluator } from "../../common/commercial/commercial-evaluator";
+import {
+  CommercialEvaluator,
+  MAX_CART_MINOR,
+  priceMinorUnits,
+} from "../../common/commercial/commercial-evaluator";
 import type {
   CommercialProductInput,
   CommercialSettingsInput,
@@ -828,6 +832,134 @@ export class ProductReadService {
       });
     }
     return candidates;
+  }
+
+  /**
+   * Staff-only, read-only: why one SKU is (not) available online, per locale. Uses the same
+   * loaders and evaluator calls as the live catalogue, the frontend online list and checkout.
+   */
+  async diagnoseOnlineSale(sku: string) {
+    const code = sku.trim();
+    return this.prisma.$transaction(
+      async (transaction) => {
+        let matchedBy: "ssg_id" | "barcode" = "ssg_id";
+        let product = await transaction.product.findFirst({
+          where: { ssgId: { equals: code, mode: "insensitive" } },
+          select: { id: true, ssgId: true },
+        });
+        if (!product) {
+          const unit = await transaction.stockItem.findFirst({
+            where: { barcode: code },
+            select: { productIdRelation: { select: { id: true, ssgId: true } } },
+          });
+          product = unit?.productIdRelation ?? null;
+          matchedBy = "barcode";
+        }
+        if (!product) throw new NotFoundException();
+
+        const row = await transaction.product.findUniqueOrThrow({
+          where: { id: product.id },
+          select: {
+            ...CATALOG_FILTER_SELECT,
+            currentRevisionIdRelation: {
+              select: {
+                ...CATALOG_FILTER_SELECT.currentRevisionIdRelation.select,
+                state: true,
+                from_ProductTranslation_revisionId: { select: { locale: true } },
+              },
+            },
+          },
+        });
+        const revision = row.currentRevisionIdRelation;
+        const stocks = (await this.stocksByProduct(transaction, [row.id])).get(row.id) ?? [];
+        const settings = await this.commercialSettings(transaction);
+        const routes = await transaction.publicRoute.findMany({
+          where: { productId: row.id, state: "current" },
+          select: { locale: true, path: true },
+        });
+        const checkoutEnabled = this.config.get<boolean>("CHECKOUT_ENABLED") === true;
+        const commercial = revision ? commercialProduct(row) : null;
+        const units = commercialUnits(stocks);
+        const live = commercial
+          ? this.evaluator.evaluateProduct(commercial, units, settings, null)
+          : null;
+        const productConditions = commercial
+          ? this.evaluator.diagnoseProduct(commercial, units, settings)
+          : [];
+        const unitReport = stocks.map((stock, index) => {
+          const exact = commercial
+            ? this.evaluator.evaluateExactUnit(commercial, units[index], settings, null)
+            : null;
+          const minor = priceMinorUnits(stock.price);
+          return {
+            unit_id: stock.id,
+            location_code: stock.locationCode,
+            status: stock.status,
+            price: stock.price?.toString() ?? null,
+            currency: stock.currency,
+            checkout_eligible: exact !== null && minor !== null && minor <= MAX_CART_MINOR,
+          };
+        });
+
+        const locales = {} as Record<Locale, unknown>;
+        for (const locale of ["bg", "en"] as const) {
+          const route = routes.find((entry) => entry.locale === locale);
+          const listed = await this.catalogFilterCandidates(transaction, { id: row.id }, locale, null);
+          const listedResult = listed[0]?.summary.commercial_result ?? null;
+          const displayPrice = listedResult?.display_price ?? null;
+          const displayMinor = displayPrice ? priceMinorUnits(displayPrice.amount) : null;
+          const conditions = [
+            { id: "revision_published", passed: revision?.state === "published",
+              detail: { revision_state: revision?.state ?? null } },
+            { id: "translation_present", passed:
+                revision?.from_ProductTranslation_revisionId.some((entry) => entry.locale === locale) ?? false,
+              detail: { locale } },
+            { id: "public_route_current", passed: route !== undefined, detail: { path: route?.path ?? null } },
+            ...productConditions.map(({ id, passed, message_key, detail }) => ({ id, passed, message_key, detail })),
+            { id: "catalogue_listed_as_buy", passed: listedResult?.primary_action === "buy",
+              detail: {
+                listed: listed.length > 0,
+                primary_action: listedResult?.primary_action ?? null,
+                message_key: listedResult?.message_key ?? null,
+              } },
+            { id: "online_list_price_cap", passed:
+                displayPrice?.currency === "EUR" && displayMinor !== null && displayMinor <= MAX_CART_MINOR,
+              detail: { display_price: displayPrice, max_amount: "2000.00", currency: "EUR" } },
+            { id: "checkout_enabled", passed: checkoutEnabled, detail: { CHECKOUT_ENABLED: checkoutEnabled } },
+            { id: "checkout_unit_eligible", passed: unitReport.some((unit) => unit.checkout_eligible),
+              detail: { eligible_units: unitReport.filter((unit) => unit.checkout_eligible).length } },
+          ];
+          const firstFailure = conditions.find((entry) => !entry.passed) ?? null;
+          locales[locale] = {
+            all_passed: firstFailure === null,
+            first_failure: firstFailure?.id ?? null,
+            conditions,
+          };
+        }
+
+        return {
+          sku: code,
+          matched_by: matchedBy,
+          product_id: row.id,
+          ssg_id: product.ssgId,
+          live_result: live && {
+            primary_action: live.primary_action,
+            message_key: live.message_key,
+            display_price: live.display_price,
+          },
+          settings: settings && {
+            ready: settings.ready,
+            currency: settings.currency,
+            allowed_product_types: settings.allowedProductTypes,
+            allowed_jewellery_type_codes: settings.allowedJewelleryTypeCodes,
+            max_online_price: settings.maxOnlinePrice?.toString() ?? null,
+          },
+          units: unitReport,
+          locales,
+        };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
   }
 
   private async stocksByProduct(

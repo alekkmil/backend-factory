@@ -135,7 +135,9 @@
     { "key": "redirectCsv", "value": "old_url,new_url,http_status\n", "type": "string" },
     { "key": "redirectSessionId", "value": "", "type": "string" },
     { "key": "redirectChunkIndex", "value": "0", "type": "string" },
-    { "key": "redirectChunkCsv", "value": "old_url,new_url,http_status\n", "type": "string" }
+    { "key": "redirectChunkCsv", "value": "old_url,new_url,http_status\n", "type": "string" },
+    { "key": "diagnosticSku", "value": "", "type": "string" },
+    { "key": "siteOrigin", "value": "https://ssg.bg", "type": "string" }
   ],
   "item": [
     {
@@ -2384,6 +2386,668 @@
             }
           },
           "response": []
+        }
+      ]
+    },
+    {
+      "name": "Online-sale diagnostics",
+      "description": "Staff-only, read-only. Explains why one SKU is or is not sold online. Changes nothing (no activation of sales or payments).",
+      "item": [
+        {
+          "name": "Diagnose one SKU (BG/EN)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 with BG and EN diagnosis', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.locales).to.have.keys('bg', 'en');",
+                  "  for (const locale of ['bg', 'en']) {",
+                  "    const report = body.locales[locale];",
+                  "    pm.expect(report.conditions).to.be.an('array').that.is.not.empty;",
+                  "    console.log(`${body.ssg_id} ${locale}: ` + (report.all_passed ? 'all checks pass' : `first failure = ${report.first_failure}`));",
+                  "  }",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{frontendOrigin}}"
+              },
+              {
+                "key": "X-Dev-Staff-Token",
+                "value": "{{devStaffAuthToken}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{devStaffCsrfToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/admin/online-sale/diagnostics?sku={{diagnosticSku}}",
+            "description": "`sku` is the SSG code (Product.ssgId, case-insensitive) or a stock barcode. For BG and EN it returns every condition in the order the live system applies it, and `first_failure` (null when everything passes).\n\nOrder: revision_published, translation_present, public_route_current, then the live evaluator's conditions (product_published, not_archive_catalogue, available_stock_unit, price_visible, valid_unit_price, direct_purchase_mode, sales_settings_ready, product_type_allowed, under_online_price_limit, fulfilment_available), then catalogue_listed_as_buy (the live catalogue loader), online_list_price_cap (frontend online list: EUR, at most 2000.00), checkout_enabled (CHECKOUT_ENABLED; BORICA and purchase mail are validated at startup when it is on) and checkout_unit_eligible (the checkout's exact-unit check and the 2000.00 cart cap).\n\n`live_result` is the live evaluator output and always agrees with the first failing evaluator condition. 404 = SKU not found. PROD: use X-Prod-Staff-Token and the production CSRF token."
+          },
+          "response": [
+            {
+              "name": "Example: sales settings not ready",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Origin",
+                    "value": "{{frontendOrigin}}"
+                  },
+                  {
+                    "key": "X-Dev-Staff-Token",
+                    "value": "{{devStaffAuthToken}}"
+                  },
+                  {
+                    "key": "X-CSRF-Token",
+                    "value": "{{devStaffCsrfToken}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/api/admin/online-sale/diagnostics?sku=SSG-12345"
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"sku\": \"SSG-12345\",\n  \"matched_by\": \"ssg_id\",\n  \"product_id\": \"3f6c1f0e-0000-4000-8000-000000000001\",\n  \"ssg_id\": \"SSG-12345\",\n  \"live_result\": {\n    \"primary_action\": \"enquiry\",\n    \"message_key\": \"product.configuration_unavailable\",\n    \"display_price\": {\n      \"amount\": \"480.00\",\n      \"currency\": \"EUR\",\n      \"is_from\": false\n    }\n  },\n  \"settings\": {\n    \"ready\": false,\n    \"currency\": \"EUR\",\n    \"allowed_product_types\": [\n      \"jewellery\"\n    ],\n    \"allowed_jewellery_type_codes\": [\n      \"ring\"\n    ],\n    \"max_online_price\": \"2000.00\"\n  },\n  \"units\": [\n    {\n      \"unit_id\": \"9b1d…\",\n      \"location_code\": \"sofia\",\n      \"status\": \"available\",\n      \"price\": \"480.00\",\n      \"currency\": \"EUR\",\n      \"checkout_eligible\": false\n    }\n  ],\n  \"locales\": {\n    \"bg\": {\n      \"all_passed\": false,\n      \"first_failure\": \"sales_settings_ready\",\n      \"conditions\": [\n        {\n          \"id\": \"revision_published\",\n          \"passed\": true,\n          \"detail\": {\n            \"revision_state\": \"published\"\n          }\n        },\n        {\n          \"id\": \"translation_present\",\n          \"passed\": true,\n          \"detail\": {\n            \"locale\": \"bg\"\n          }\n        },\n        {\n          \"id\": \"public_route_current\",\n          \"passed\": true,\n          \"detail\": {\n            \"path\": \"/бижута/пръстен-12345\"\n          }\n        },\n        {\n          \"id\": \"product_published\",\n          \"passed\": true,\n          \"message_key\": \"product.unavailable\",\n          \"detail\": {\n            \"publication_status\": \"published\"\n          }\n        },\n        {\n          \"id\": \"not_archive_catalogue\",\n          \"passed\": true,\n          \"message_key\": \"product.archive_enquiry\",\n          \"detail\": {\n            \"sales_mode\": \"direct_purchase\"\n          }\n        },\n        {\n          \"id\": \"available_stock_unit\",\n          \"passed\": true,\n          \"message_key\": \"product.unavailable_for_purchase\",\n          \"detail\": {\n            \"units\": 1,\n            \"by_status\": {\n              \"available\": 1\n            }\n          }\n        },\n        {\n          \"id\": \"price_visible\",\n          \"passed\": true,\n          \"message_key\": \"product.enquiry\",\n          \"detail\": {\n            \"price_visibility\": \"visible\"\n          }\n        },\n        {\n          \"id\": \"valid_unit_price\",\n          \"passed\": true,\n          \"message_key\": \"product.price_unavailable\",\n          \"detail\": {\n            \"settings_present\": true,\n            \"settings_currency\": \"EUR\",\n            \"available_units_with_valid_price_in_settings_currency\": 1\n          }\n        },\n        {\n          \"id\": \"direct_purchase_mode\",\n          \"passed\": true,\n          \"message_key\": \"product.enquiry\",\n          \"detail\": {\n            \"sales_mode\": \"direct_purchase\"\n          }\n        },\n        {\n          \"id\": \"sales_settings_ready\",\n          \"passed\": false,\n          \"message_key\": \"product.configuration_unavailable\",\n          \"detail\": {\n            \"ready\": false\n          }\n        },\n        {\n          \"id\": \"product_type_allowed\",\n          \"passed\": true,\n          \"message_key\": \"product.not_available_online\",\n          \"detail\": {\n            \"product_type\": \"jewellery\",\n            \"jewellery_type_code\": \"ring\",\n            \"allowed_product_types\": [\n              \"jewellery\"\n            ],\n            \"allowed_jewellery_type_codes\": [\n              \"ring\"\n            ]\n          }\n        },\n        {\n          \"id\": \"under_online_price_limit\",\n          \"passed\": true,\n          \"message_key\": \"product.online_price_limit\",\n          \"detail\": {\n            \"max_online_price\": \"2000.00\",\n            \"priced_units\": 1,\n            \"units_under_limit\": 1\n          }\n        },\n        {\n          \"id\": \"fulfilment_available\",\n          \"passed\": true,\n          \"message_key\": \"product.fulfilment_unavailable\",\n          \"detail\": {\n            \"fulfilment_methods\": [\n              \"delivery\"\n            ],\n            \"delivery_scope\": \"bulgaria\",\n            \"delivery_locality_count\": 0,\n            \"pickup_location_codes\": [],\n            \"candidate_unit_locations\": [\n              \"sofia\"\n            ],\n            \"fulfillable_units\": 1\n          }\n        },\n        {\n          \"id\": \"catalogue_listed_as_buy\",\n          \"passed\": false,\n          \"detail\": {\n            \"listed\": true,\n            \"primary_action\": \"enquiry\",\n            \"message_key\": \"product.configuration_unavailable\"\n          }\n        },\n        {\n          \"id\": \"online_list_price_cap\",\n          \"passed\": true,\n          \"detail\": {\n            \"display_price\": {\n              \"amount\": \"480.00\",\n              \"currency\": \"EUR\",\n              \"is_from\": false\n            },\n            \"max_amount\": \"2000.00\",\n            \"currency\": \"EUR\"\n          }\n        },\n        {\n          \"id\": \"checkout_enabled\",\n          \"passed\": true,\n          \"detail\": {\n            \"CHECKOUT_ENABLED\": true\n          }\n        },\n        {\n          \"id\": \"checkout_unit_eligible\",\n          \"passed\": false,\n          \"detail\": {\n            \"eligible_units\": 0\n          }\n        }\n      ]\n    },\n    \"en\": {\n      \"all_passed\": false,\n      \"first_failure\": \"sales_settings_ready\",\n      \"conditions\": [\n        \"… same conditions for EN …\"\n      ]\n    }\n  }\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "PROD HTTP regression (Newman)",
+      "description": "Public HTTP checks against {{siteOrigin}} (default https://ssg.bg); no credentials. Redirect requests do not follow redirects: each asserts one 301 with the expected Location, then requests the destination and asserts 200 with a self-canonical page (so there is no second hop). Run: newman run ssg-web-api.postman_collection.json --folder \"PROD HTTP regression (Newman)\" --env-var siteOrigin=https://ssg.bg",
+      "item": [
+        {
+          "name": "Sitemap: 18 listing URLs, boutiques, alternates",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const origin = pm.collectionVariables.get('siteOrigin') || pm.variables.get('siteOrigin');",
+                  "const decode = (value) => { try { return decodeURI(value); } catch { return value; } };",
+                  "const canonicalOf = (html) => {",
+                  "  const tag = (html.match(/<link[^>]+rel=[\"']canonical[\"'][^>]*>/i) || [''])[0];",
+                  "  const href = (tag.match(/href=[\"']([^\"']+)[\"']/i) || [])[1];",
+                  "  return href ? decode(href.replace(/&amp;/g, '&')) : null;",
+                  "};",
+                  "const PAIRS = [[\"/бижута/пръстени\", \"/en/jewelry/rings\"], [\"/бижута/обеци\", \"/en/jewelry/earrings\"], [\"/бижута/гривни\", \"/en/jewelry/bracelets\"], [\"/бижута/колиета-и-медальони\", \"/en/jewelry/necklaces-and-pendants\"], [\"/бижута/брошки\", \"/en/jewelry/brooches\"], [\"/бижута/кръстове\", \"/en/jewelry/crosses\"], [\"/бижута\", \"/en/jewelry\"], [\"/скъпоценни-камъни\", \"/en/gemstones\"], [\"/светът-на-ssg/всички\", \"/en/world-of-ssg/all\"]];",
+                  "",
+                  "const REMOVED = ['/магазини/софия', '/магазини/несебър', '/en/boutiques/sofia', '/en/boutiques/nesebar'];",
+                  "const KEPT = ['/бутици', '/en/boutiques'];",
+                  "const xml = pm.response.text();",
+                  "const entries = xml.split(/<url>/i).slice(1).map((block) => ({",
+                  "  loc: decode(((block.match(/<loc>([^<]+)<\\/loc>/i) || [])[1] || '').trim()),",
+                  "  alternates: Object.fromEntries([...block.matchAll(/hreflang=[\"']([^\"']+)[\"'][^>]*href=[\"']([^\"']+)[\"']/gi)]",
+                  "    .map((match) => [match[1].toLowerCase(), decode(match[2])])),",
+                  "}));",
+                  "const count = (path) => entries.filter((entry) => entry.loc === origin + path).length;",
+                  "",
+                  "pm.test('sitemap.xml is 200', () => pm.response.to.have.status(200));",
+                  "for (const [bg, en] of PAIRS) {",
+                  "  for (const [locale, path, other, otherPath] of [['bg', bg, 'en', en], ['en', en, 'bg', bg]]) {",
+                  "    pm.test(`${path} listed once with ${other} alternate`, () => {",
+                  "      pm.expect(count(path)).to.equal(1);",
+                  "      const entry = entries.find((item) => item.loc === origin + path);",
+                  "      pm.expect(entry.alternates[other]).to.equal(origin + otherPath);",
+                  "    });",
+                  "    pm.sendRequest({ url: encodeURI(origin + path), method: 'GET' }, (error, response) => {",
+                  "      pm.test(`${path} returns 200 and is self-canonical`, () => {",
+                  "        pm.expect(error).to.equal(null);",
+                  "        pm.expect(response.code).to.equal(200);",
+                  "        pm.expect(canonicalOf(response.text())).to.equal(origin + path);",
+                  "      });",
+                  "    });",
+                  "  }",
+                  "}",
+                  "for (const path of REMOVED) pm.test(`${path} is not in the sitemap`, () => pm.expect(count(path)).to.equal(0));",
+                  "for (const path of KEPT) pm.test(`${path} is in the sitemap`, () => pm.expect(count(path)).to.equal(1));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{siteOrigin}}/sitemap.xml"
+          }
+        },
+        {
+          "name": "Legacy redirects",
+          "item": [
+            {
+              "name": "Rings BG: /bg/prusteni/",
+              "protocolProfileBehavior": {
+                "followRedirects": false
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const origin = pm.collectionVariables.get('siteOrigin') || pm.variables.get('siteOrigin');",
+                      "const decode = (value) => { try { return decodeURI(value); } catch { return value; } };",
+                      "const canonicalOf = (html) => {",
+                      "  const tag = (html.match(/<link[^>]+rel=[\"']canonical[\"'][^>]*>/i) || [''])[0];",
+                      "  const href = (tag.match(/href=[\"']([^\"']+)[\"']/i) || [])[1];",
+                      "  return href ? decode(href.replace(/&amp;/g, '&')) : null;",
+                      "};",
+                      "const EXPECTED = \"/бижута/пръстени\";",
+                      "",
+                      "pm.test('one 301 to ' + EXPECTED, () => {",
+                      "  pm.response.to.have.status(301);",
+                      "  pm.expect(decode(pm.response.headers.get('Location') || '')).to.equal(origin + EXPECTED);",
+                      "});",
+                      "pm.sendRequest({ url: encodeURI(origin + EXPECTED), method: 'GET' }, (error, response) => {",
+                      "  pm.test('destination is a final 200 (self-canonical, no further redirect)', () => {",
+                      "    pm.expect(error).to.equal(null);",
+                      "    pm.expect(response.code).to.equal(200);",
+                      "    pm.expect(canonicalOf(response.text())).to.equal(origin + EXPECTED);",
+                      "  });",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": "{{siteOrigin}}/bg/prusteni/"
+              }
+            },
+            {
+              "name": "Rings EN: /bg/prusteni/?sl=en",
+              "protocolProfileBehavior": {
+                "followRedirects": false
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const origin = pm.collectionVariables.get('siteOrigin') || pm.variables.get('siteOrigin');",
+                      "const decode = (value) => { try { return decodeURI(value); } catch { return value; } };",
+                      "const canonicalOf = (html) => {",
+                      "  const tag = (html.match(/<link[^>]+rel=[\"']canonical[\"'][^>]*>/i) || [''])[0];",
+                      "  const href = (tag.match(/href=[\"']([^\"']+)[\"']/i) || [])[1];",
+                      "  return href ? decode(href.replace(/&amp;/g, '&')) : null;",
+                      "};",
+                      "const EXPECTED = \"/en/jewelry/rings\";",
+                      "",
+                      "pm.test('one 301 to ' + EXPECTED, () => {",
+                      "  pm.response.to.have.status(301);",
+                      "  pm.expect(decode(pm.response.headers.get('Location') || '')).to.equal(origin + EXPECTED);",
+                      "});",
+                      "pm.sendRequest({ url: encodeURI(origin + EXPECTED), method: 'GET' }, (error, response) => {",
+                      "  pm.test('destination is a final 200 (self-canonical, no further redirect)', () => {",
+                      "    pm.expect(error).to.equal(null);",
+                      "    pm.expect(response.code).to.equal(200);",
+                      "    pm.expect(canonicalOf(response.text())).to.equal(origin + EXPECTED);",
+                      "  });",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": "{{siteOrigin}}/bg/prusteni/?sl=en"
+              }
+            },
+            {
+              "name": "Rings BG sorting: ?sort_by=price&sort_order=asc",
+              "protocolProfileBehavior": {
+                "followRedirects": false
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const origin = pm.collectionVariables.get('siteOrigin') || pm.variables.get('siteOrigin');",
+                      "const decode = (value) => { try { return decodeURI(value); } catch { return value; } };",
+                      "const canonicalOf = (html) => {",
+                      "  const tag = (html.match(/<link[^>]+rel=[\"']canonical[\"'][^>]*>/i) || [''])[0];",
+                      "  const href = (tag.match(/href=[\"']([^\"']+)[\"']/i) || [])[1];",
+                      "  return href ? decode(href.replace(/&amp;/g, '&')) : null;",
+                      "};",
+                      "const EXPECTED = \"/бижута/пръстени\";",
+                      "",
+                      "pm.test('one 301 to ' + EXPECTED, () => {",
+                      "  pm.response.to.have.status(301);",
+                      "  pm.expect(decode(pm.response.headers.get('Location') || '')).to.equal(origin + EXPECTED);",
+                      "});",
+                      "pm.sendRequest({ url: encodeURI(origin + EXPECTED), method: 'GET' }, (error, response) => {",
+                      "  pm.test('destination is a final 200 (self-canonical, no further redirect)', () => {",
+                      "    pm.expect(error).to.equal(null);",
+                      "    pm.expect(response.code).to.equal(200);",
+                      "    pm.expect(canonicalOf(response.text())).to.equal(origin + EXPECTED);",
+                      "  });",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": "{{siteOrigin}}/bg/prusteni/?sort_by=price&sort_order=asc"
+              }
+            },
+            {
+              "name": "Rings BG sorting with layout",
+              "protocolProfileBehavior": {
+                "followRedirects": false
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const origin = pm.collectionVariables.get('siteOrigin') || pm.variables.get('siteOrigin');",
+                      "const decode = (value) => { try { return decodeURI(value); } catch { return value; } };",
+                      "const canonicalOf = (html) => {",
+                      "  const tag = (html.match(/<link[^>]+rel=[\"']canonical[\"'][^>]*>/i) || [''])[0];",
+                      "  const href = (tag.match(/href=[\"']([^\"']+)[\"']/i) || [])[1];",
+                      "  return href ? decode(href.replace(/&amp;/g, '&')) : null;",
+                      "};",
+                      "const EXPECTED = \"/бижута/пръстени\";",
+                      "",
+                      "pm.test('one 301 to ' + EXPECTED, () => {",
+                      "  pm.response.to.have.status(301);",
+                      "  pm.expect(decode(pm.response.headers.get('Location') || '')).to.equal(origin + EXPECTED);",
+                      "});",
+                      "pm.sendRequest({ url: encodeURI(origin + EXPECTED), method: 'GET' }, (error, response) => {",
+                      "  pm.test('destination is a final 200 (self-canonical, no further redirect)', () => {",
+                      "    pm.expect(error).to.equal(null);",
+                      "    pm.expect(response.code).to.equal(200);",
+                      "    pm.expect(canonicalOf(response.text())).to.equal(origin + EXPECTED);",
+                      "  });",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": "{{siteOrigin}}/bg/prusteni/?sort_by=position&sort_order=asc&layout=products_multicolumns"
+              }
+            },
+            {
+              "name": "Rings EN sorting: ?sort_by=price&sort_order=asc&sl=en",
+              "protocolProfileBehavior": {
+                "followRedirects": false
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const origin = pm.collectionVariables.get('siteOrigin') || pm.variables.get('siteOrigin');",
+                      "const decode = (value) => { try { return decodeURI(value); } catch { return value; } };",
+                      "const canonicalOf = (html) => {",
+                      "  const tag = (html.match(/<link[^>]+rel=[\"']canonical[\"'][^>]*>/i) || [''])[0];",
+                      "  const href = (tag.match(/href=[\"']([^\"']+)[\"']/i) || [])[1];",
+                      "  return href ? decode(href.replace(/&amp;/g, '&')) : null;",
+                      "};",
+                      "const EXPECTED = \"/en/jewelry/rings\";",
+                      "",
+                      "pm.test('one 301 to ' + EXPECTED, () => {",
+                      "  pm.response.to.have.status(301);",
+                      "  pm.expect(decode(pm.response.headers.get('Location') || '')).to.equal(origin + EXPECTED);",
+                      "});",
+                      "pm.sendRequest({ url: encodeURI(origin + EXPECTED), method: 'GET' }, (error, response) => {",
+                      "  pm.test('destination is a final 200 (self-canonical, no further redirect)', () => {",
+                      "    pm.expect(error).to.equal(null);",
+                      "    pm.expect(response.code).to.equal(200);",
+                      "    pm.expect(canonicalOf(response.text())).to.equal(origin + EXPECTED);",
+                      "  });",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": "{{siteOrigin}}/bg/prusteni/?sort_by=price&sort_order=asc&sl=en"
+              }
+            },
+            {
+              "name": "Necklaces BG: /bg/kolieta/",
+              "protocolProfileBehavior": {
+                "followRedirects": false
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const origin = pm.collectionVariables.get('siteOrigin') || pm.variables.get('siteOrigin');",
+                      "const decode = (value) => { try { return decodeURI(value); } catch { return value; } };",
+                      "const canonicalOf = (html) => {",
+                      "  const tag = (html.match(/<link[^>]+rel=[\"']canonical[\"'][^>]*>/i) || [''])[0];",
+                      "  const href = (tag.match(/href=[\"']([^\"']+)[\"']/i) || [])[1];",
+                      "  return href ? decode(href.replace(/&amp;/g, '&')) : null;",
+                      "};",
+                      "const EXPECTED = \"/бижута/колиета-и-медальони\";",
+                      "",
+                      "pm.test('one 301 to ' + EXPECTED, () => {",
+                      "  pm.response.to.have.status(301);",
+                      "  pm.expect(decode(pm.response.headers.get('Location') || '')).to.equal(origin + EXPECTED);",
+                      "});",
+                      "pm.sendRequest({ url: encodeURI(origin + EXPECTED), method: 'GET' }, (error, response) => {",
+                      "  pm.test('destination is a final 200 (self-canonical, no further redirect)', () => {",
+                      "    pm.expect(error).to.equal(null);",
+                      "    pm.expect(response.code).to.equal(200);",
+                      "    pm.expect(canonicalOf(response.text())).to.equal(origin + EXPECTED);",
+                      "  });",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": "{{siteOrigin}}/bg/kolieta/"
+              }
+            },
+            {
+              "name": "Necklaces EN: /bg/kolieta/?sl=en",
+              "protocolProfileBehavior": {
+                "followRedirects": false
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const origin = pm.collectionVariables.get('siteOrigin') || pm.variables.get('siteOrigin');",
+                      "const decode = (value) => { try { return decodeURI(value); } catch { return value; } };",
+                      "const canonicalOf = (html) => {",
+                      "  const tag = (html.match(/<link[^>]+rel=[\"']canonical[\"'][^>]*>/i) || [''])[0];",
+                      "  const href = (tag.match(/href=[\"']([^\"']+)[\"']/i) || [])[1];",
+                      "  return href ? decode(href.replace(/&amp;/g, '&')) : null;",
+                      "};",
+                      "const EXPECTED = \"/en/jewelry/necklaces-and-pendants\";",
+                      "",
+                      "pm.test('one 301 to ' + EXPECTED, () => {",
+                      "  pm.response.to.have.status(301);",
+                      "  pm.expect(decode(pm.response.headers.get('Location') || '')).to.equal(origin + EXPECTED);",
+                      "});",
+                      "pm.sendRequest({ url: encodeURI(origin + EXPECTED), method: 'GET' }, (error, response) => {",
+                      "  pm.test('destination is a final 200 (self-canonical, no further redirect)', () => {",
+                      "    pm.expect(error).to.equal(null);",
+                      "    pm.expect(response.code).to.equal(200);",
+                      "    pm.expect(canonicalOf(response.text())).to.equal(origin + EXPECTED);",
+                      "  });",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": "{{siteOrigin}}/bg/kolieta/?sl=en"
+              }
+            },
+            {
+              "name": "Necklaces BG sorting: ?sort_by=price&sort_order=asc",
+              "protocolProfileBehavior": {
+                "followRedirects": false
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const origin = pm.collectionVariables.get('siteOrigin') || pm.variables.get('siteOrigin');",
+                      "const decode = (value) => { try { return decodeURI(value); } catch { return value; } };",
+                      "const canonicalOf = (html) => {",
+                      "  const tag = (html.match(/<link[^>]+rel=[\"']canonical[\"'][^>]*>/i) || [''])[0];",
+                      "  const href = (tag.match(/href=[\"']([^\"']+)[\"']/i) || [])[1];",
+                      "  return href ? decode(href.replace(/&amp;/g, '&')) : null;",
+                      "};",
+                      "const EXPECTED = \"/бижута/колиета-и-медальони\";",
+                      "",
+                      "pm.test('one 301 to ' + EXPECTED, () => {",
+                      "  pm.response.to.have.status(301);",
+                      "  pm.expect(decode(pm.response.headers.get('Location') || '')).to.equal(origin + EXPECTED);",
+                      "});",
+                      "pm.sendRequest({ url: encodeURI(origin + EXPECTED), method: 'GET' }, (error, response) => {",
+                      "  pm.test('destination is a final 200 (self-canonical, no further redirect)', () => {",
+                      "    pm.expect(error).to.equal(null);",
+                      "    pm.expect(response.code).to.equal(200);",
+                      "    pm.expect(canonicalOf(response.text())).to.equal(origin + EXPECTED);",
+                      "  });",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": "{{siteOrigin}}/bg/kolieta/?sort_by=price&sort_order=asc"
+              }
+            },
+            {
+              "name": "Necklaces BG sorting with layout",
+              "protocolProfileBehavior": {
+                "followRedirects": false
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const origin = pm.collectionVariables.get('siteOrigin') || pm.variables.get('siteOrigin');",
+                      "const decode = (value) => { try { return decodeURI(value); } catch { return value; } };",
+                      "const canonicalOf = (html) => {",
+                      "  const tag = (html.match(/<link[^>]+rel=[\"']canonical[\"'][^>]*>/i) || [''])[0];",
+                      "  const href = (tag.match(/href=[\"']([^\"']+)[\"']/i) || [])[1];",
+                      "  return href ? decode(href.replace(/&amp;/g, '&')) : null;",
+                      "};",
+                      "const EXPECTED = \"/бижута/колиета-и-медальони\";",
+                      "",
+                      "pm.test('one 301 to ' + EXPECTED, () => {",
+                      "  pm.response.to.have.status(301);",
+                      "  pm.expect(decode(pm.response.headers.get('Location') || '')).to.equal(origin + EXPECTED);",
+                      "});",
+                      "pm.sendRequest({ url: encodeURI(origin + EXPECTED), method: 'GET' }, (error, response) => {",
+                      "  pm.test('destination is a final 200 (self-canonical, no further redirect)', () => {",
+                      "    pm.expect(error).to.equal(null);",
+                      "    pm.expect(response.code).to.equal(200);",
+                      "    pm.expect(canonicalOf(response.text())).to.equal(origin + EXPECTED);",
+                      "  });",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": "{{siteOrigin}}/bg/kolieta/?sort_by=position&sort_order=asc&layout=products_multicolumns"
+              }
+            },
+            {
+              "name": "Necklaces EN sorting: ?sort_by=price&sort_order=asc&sl=en",
+              "protocolProfileBehavior": {
+                "followRedirects": false
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const origin = pm.collectionVariables.get('siteOrigin') || pm.variables.get('siteOrigin');",
+                      "const decode = (value) => { try { return decodeURI(value); } catch { return value; } };",
+                      "const canonicalOf = (html) => {",
+                      "  const tag = (html.match(/<link[^>]+rel=[\"']canonical[\"'][^>]*>/i) || [''])[0];",
+                      "  const href = (tag.match(/href=[\"']([^\"']+)[\"']/i) || [])[1];",
+                      "  return href ? decode(href.replace(/&amp;/g, '&')) : null;",
+                      "};",
+                      "const EXPECTED = \"/en/jewelry/necklaces-and-pendants\";",
+                      "",
+                      "pm.test('one 301 to ' + EXPECTED, () => {",
+                      "  pm.response.to.have.status(301);",
+                      "  pm.expect(decode(pm.response.headers.get('Location') || '')).to.equal(origin + EXPECTED);",
+                      "});",
+                      "pm.sendRequest({ url: encodeURI(origin + EXPECTED), method: 'GET' }, (error, response) => {",
+                      "  pm.test('destination is a final 200 (self-canonical, no further redirect)', () => {",
+                      "    pm.expect(error).to.equal(null);",
+                      "    pm.expect(response.code).to.equal(200);",
+                      "    pm.expect(canonicalOf(response.text())).to.equal(origin + EXPECTED);",
+                      "  });",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": "{{siteOrigin}}/bg/kolieta/?sort_by=price&sort_order=asc&sl=en"
+              }
+            },
+            {
+              "name": "index.php page 44 → /контакти",
+              "protocolProfileBehavior": {
+                "followRedirects": false
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const origin = pm.collectionVariables.get('siteOrigin') || pm.variables.get('siteOrigin');",
+                      "const decode = (value) => { try { return decodeURI(value); } catch { return value; } };",
+                      "const canonicalOf = (html) => {",
+                      "  const tag = (html.match(/<link[^>]+rel=[\"']canonical[\"'][^>]*>/i) || [''])[0];",
+                      "  const href = (tag.match(/href=[\"']([^\"']+)[\"']/i) || [])[1];",
+                      "  return href ? decode(href.replace(/&amp;/g, '&')) : null;",
+                      "};",
+                      "const EXPECTED = \"/контакти\";",
+                      "",
+                      "pm.test('one 301 to ' + EXPECTED, () => {",
+                      "  pm.response.to.have.status(301);",
+                      "  pm.expect(decode(pm.response.headers.get('Location') || '')).to.equal(origin + EXPECTED);",
+                      "});",
+                      "pm.sendRequest({ url: encodeURI(origin + EXPECTED), method: 'GET' }, (error, response) => {",
+                      "  pm.test('destination is a final 200 (self-canonical, no further redirect)', () => {",
+                      "    pm.expect(error).to.equal(null);",
+                      "    pm.expect(response.code).to.equal(200);",
+                      "    pm.expect(canonicalOf(response.text())).to.equal(origin + EXPECTED);",
+                      "  });",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": "{{siteOrigin}}/index.php?dispatch=pages.view&page_id=44"
+              }
+            },
+            {
+              "name": "index.php page 44, reordered + tracking",
+              "protocolProfileBehavior": {
+                "followRedirects": false
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const origin = pm.collectionVariables.get('siteOrigin') || pm.variables.get('siteOrigin');",
+                      "const decode = (value) => { try { return decodeURI(value); } catch { return value; } };",
+                      "const canonicalOf = (html) => {",
+                      "  const tag = (html.match(/<link[^>]+rel=[\"']canonical[\"'][^>]*>/i) || [''])[0];",
+                      "  const href = (tag.match(/href=[\"']([^\"']+)[\"']/i) || [])[1];",
+                      "  return href ? decode(href.replace(/&amp;/g, '&')) : null;",
+                      "};",
+                      "const EXPECTED = \"/контакти\";",
+                      "",
+                      "pm.test('one 301 to ' + EXPECTED, () => {",
+                      "  pm.response.to.have.status(301);",
+                      "  pm.expect(decode(pm.response.headers.get('Location') || '')).to.equal(origin + EXPECTED);",
+                      "});",
+                      "pm.sendRequest({ url: encodeURI(origin + EXPECTED), method: 'GET' }, (error, response) => {",
+                      "  pm.test('destination is a final 200 (self-canonical, no further redirect)', () => {",
+                      "    pm.expect(error).to.equal(null);",
+                      "    pm.expect(response.code).to.equal(200);",
+                      "    pm.expect(canonicalOf(response.text())).to.equal(origin + EXPECTED);",
+                      "  });",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": "{{siteOrigin}}/index.php?page_id=44&utm_source=newsletter&dispatch=pages.view"
+              }
+            },
+            {
+              "name": "index.php unknown dispatch → 404",
+              "protocolProfileBehavior": {
+                "followRedirects": false
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('404, not redirected', () => pm.response.to.have.status(404));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": "{{siteOrigin}}/index.php?dispatch=_no_page"
+              }
+            }
+          ]
         }
       ]
     }

@@ -16,6 +16,20 @@ export function isTrackingParameter(name: string): boolean {
   return key.startsWith('utm_') || TRACKING_PARAMETERS.has(key);
 }
 
+/**
+ * Legacy (CS-Cart) listing presentation parameters: sorting and layout never change which page
+ * an old URL means. Lookup-only fallback; stored keys and imports keep them.
+ */
+const PRESENTATION_PARAMETERS = new Set(['sort_by', 'sort_order', 'layout', 'items_per_page']);
+
+/** The normalized query without presentation parameters (order preserved). */
+export function withoutPresentationParameters(query: string): string {
+  if (!query) return query;
+  return query.split('&')
+    .filter((pair) => !PRESENTATION_PARAMETERS.has(decodeURIComponent(pair.split('=')[0]).toLowerCase()))
+    .join('&');
+}
+
 export interface RedirectRowInput {
   old_url: string;
   new_url: string;

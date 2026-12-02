@@ -15,7 +15,7 @@ import { configurationUrl } from '../../modules/products/product-read.service';
 import { routeRegistry } from './route-registry';
 import {
   LEGACY_SITE_HOSTS, parseRedirectCsv, parseRedirectSource, parseRedirectTarget, pathCandidates,
-  redundantLanguageFallback, RedirectUrlError,
+  redundantLanguageFallback, RedirectUrlError, withoutPresentationParameters,
 } from './redirect-url';
 import type { RedirectRowInput, RedirectSource, SourceLang } from './redirect-url';
 
@@ -122,12 +122,20 @@ function registryMatch(path: string): { routeId: string; locale: Locale; path: s
 
 /**
  * Lookup order for a source: exact key, then a redundant ?sl= falling back to the plain path,
- * then the language-neutral key. Returns the first stored rule.
+ * then the same two without sorting/layout parameters; each tried in the source language, then
+ * the language-neutral key. Returns the first stored rule.
  */
 function pickRule(rules: RuleRecord[], source: RedirectSource): RuleRecord | null {
   const queries = [source.query];
   const fallback = redundantLanguageFallback(source);
   if (fallback !== null) queries.push(fallback);
+  // An unmapped sorting/layout variant (e.g. ?sort_by=price&sl=en) means the same listing.
+  const plain = withoutPresentationParameters(source.query);
+  if (plain !== source.query) {
+    queries.push(plain);
+    const plainFallback = redundantLanguageFallback({ ...source, query: plain });
+    if (plainFallback !== null) queries.push(plainFallback);
+  }
   for (const query of queries) {
     for (const lang of [source.lang, '*']) {
       const rule = rules.find((item) => item.sourceQuery === query && item.sourceLang === lang);
