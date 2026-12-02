@@ -79,6 +79,15 @@ export interface EvaluatedUnit {
   fulfilment_options: FulfilmentOptions;
 }
 
+/** One evaluated online-sale condition, in the order evaluateProduct applies them. */
+export interface CommercialCondition {
+  id: string;
+  passed: boolean;
+  /** The message_key evaluateProduct returns when this is the first failing condition. */
+  message_key: string;
+  detail: Record<string, unknown>;
+}
+
 export interface CatalogueFilterUnit {
   unitId: string;
   amount: string;
@@ -99,6 +108,9 @@ const EMPTY_FULFILMENT: FulfilmentOptions = {
   selection_required: false,
 };
 
+/** Checkout cart ceiling in minor units (EUR 2,000.00); the frontend online list uses the same cap. */
+export const MAX_CART_MINOR = 200000n;
+
 const MONEY_PATTERN = /^\d{1,10}(?:\.\d{1,2})?$/;
 const MEASUREMENT_PATTERN = /^\d{1,9}(?:\.\d{1,3})?$/;
 const DIMENSION_KEYS = [
@@ -115,6 +127,11 @@ function decimalText(value: DecimalInput): string | null {
   }
   const text = value.toString();
   return text;
+}
+
+/** Minor units of a valid positive money amount, or null. */
+export function priceMinorUnits(value: DecimalInput): bigint | null {
+  return parsePrice(value)?.minorUnits ?? null;
 }
 
 function parsePrice(value: DecimalInput): ParsedPrice | null {
@@ -383,6 +400,74 @@ export class CommercialEvaluator {
       can_submit_order:
         settings.ready && context !== null && contextEligible.length > 0,
     };
+  }
+
+  /**
+   * Read-only breakdown of evaluateProduct (without a fulfilment context). Every condition is
+   * evaluated, so staff see all problems at once; the first failing one is the one that decides
+   * the live result. Keep in the same order as evaluateProduct.
+   */
+  diagnoseProduct(
+    product: CommercialProductInput,
+    units: CommercialUnitInput[],
+    settings: CommercialSettingsInput | null,
+  ): CommercialCondition[] {
+    const statusCounts: Record<string, number> = {};
+    for (const unit of units) statusCounts[unit.status] = (statusCounts[unit.status] ?? 0) + 1;
+    const availableUnits = units.filter((unit) => unit.status === 'available');
+    const currencyValid = settings !== null && /^[A-Z]{3}$/.test(settings.currency);
+    const validPricedUnits = !currencyValid
+      ? []
+      : availableUnits.filter((unit) => unit.currency === settings.currency && parsePrice(unit.price) !== null);
+    const max = settings ? parsePrice(settings.maxOnlinePrice) : null;
+    const underPriceLimit = validPricedUnits.filter((unit) => {
+      const price = parsePrice(unit.price);
+      return price !== null && (max === null || price.minorUnits <= max.minorUnits);
+    });
+    const fulfillable = underPriceLimit.filter((unit) => unitFulfilment(product, unit, null).length > 0);
+    const condition = (id: string, passed: boolean, message_key: string, detail: Record<string, unknown>) =>
+      ({ id, passed, message_key, detail });
+    return [
+      condition('product_published', product.publicationStatus === 'published', 'product.unavailable',
+        { publication_status: product.publicationStatus }),
+      condition('not_archive_catalogue', product.salesMode !== 'archive_catalogue', 'product.archive_enquiry',
+        { sales_mode: product.salesMode }),
+      condition('available_stock_unit', availableUnits.length > 0,
+        units.length === 0 && product.priceVisibility === 'visible' && parsePrice(product.modelPrice ?? null)
+          ? 'product.enquiry' : 'product.unavailable_for_purchase',
+        { units: units.length, by_status: statusCounts }),
+      condition('price_visible', product.priceVisibility !== 'hidden', 'product.enquiry',
+        { price_visibility: product.priceVisibility }),
+      condition('valid_unit_price', settings !== null && validPricedUnits.length > 0, 'product.price_unavailable', {
+        settings_present: settings !== null,
+        settings_currency: settings?.currency ?? null,
+        available_units_with_valid_price_in_settings_currency: validPricedUnits.length,
+      }),
+      condition('direct_purchase_mode', product.salesMode !== 'enquiry_only', 'product.enquiry',
+        { sales_mode: product.salesMode }),
+      condition('sales_settings_ready', settings?.ready === true, 'product.configuration_unavailable',
+        { ready: settings?.ready ?? null }),
+      condition('product_type_allowed', settings !== null && permittedProductType(product, settings),
+        'product.not_available_online', {
+          product_type: product.productType,
+          jewellery_type_code: product.jewelleryTypeCode,
+          allowed_product_types: settings?.allowedProductTypes ?? [],
+          allowed_jewellery_type_codes: settings?.allowedJewelleryTypeCodes ?? [],
+        }),
+      condition('under_online_price_limit', underPriceLimit.length > 0, 'product.online_price_limit', {
+        max_online_price: max?.amount ?? null,
+        priced_units: validPricedUnits.length,
+        units_under_limit: underPriceLimit.length,
+      }),
+      condition('fulfilment_available', fulfillable.length > 0, 'product.fulfilment_unavailable', {
+        fulfilment_methods: product.fulfilmentMethods,
+        delivery_scope: product.deliveryScope,
+        delivery_locality_count: product.deliveryLocalityIds.length,
+        pickup_location_codes: product.pickupLocationCodes,
+        candidate_unit_locations: underPriceLimit.map((unit) => unit.locationCode),
+        fulfillable_units: fulfillable.length,
+      }),
+    ];
   }
 
   evaluateExactUnit(

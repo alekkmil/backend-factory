@@ -414,12 +414,19 @@ export class WebsiteAdminService {
       if (!settings) throw new NotFoundException();
       if (settings.version !== input.expected_version) conflict();
       if (input.site_contacts === undefined && input.cookie_config === undefined &&
-          input.coordinator_email === undefined) invalid('WEBSITE_SETTINGS_EMPTY');
+          input.coordinator_email === undefined && input.coordinator_emails === undefined) {
+        invalid('WEBSITE_SETTINGS_EMPTY');
+      }
+      if (input.coordinator_email !== undefined && input.coordinator_emails !== undefined) {
+        invalid('WEBSITE_SETTINGS_INVALID');
+      }
+      const coordinatorEmails = input.coordinator_emails ??
+        (input.coordinator_email === undefined ? undefined : input.coordinator_email === null ? [] : [input.coordinator_email]);
       await tx.shopSettings.update({
         where: { id: 1 }, data: {
           ...(input.site_contacts === undefined ? {} : { siteContacts: input.site_contacts }),
           ...(input.cookie_config === undefined ? {} : { cookieConfig: input.cookie_config }),
-          ...(input.coordinator_email === undefined ? {} : { coordinatorEmail: input.coordinator_email }),
+          ...(coordinatorEmails === undefined ? {} : { coordinatorEmails: uniqueEmails(coordinatorEmails) }),
           version: { increment: 1 },
         },
       });
@@ -486,10 +493,15 @@ export class WebsiteAdminService {
   private async readSettings(tx: Prisma.TransactionClient) {
     const row = await tx.shopSettings.findUnique({
       where: { id: 1 },
-      select: { version: true, siteContacts: true, cookieConfig: true, coordinatorEmail: true },
+      select: { version: true, siteContacts: true, cookieConfig: true, coordinatorEmails: true },
     });
     if (!row) throw new NotFoundException();
-    return { version: row.version, site_contacts: row.siteContacts, cookie_config: row.cookieConfig, coordinator_email: row.coordinatorEmail };
+    return {
+      version: row.version, site_contacts: row.siteContacts, cookie_config: row.cookieConfig,
+      coordinator_emails: row.coordinatorEmails,
+      // Legacy field: the first recipient, kept for older admin clients.
+      coordinator_email: row.coordinatorEmails[0] ?? null,
+    };
   }
 
   private locales(translations: { locale: Locale }[]): void {
@@ -681,4 +693,9 @@ export class WebsiteAdminService {
       throw error;
     }
   }
+}
+
+/** Trim and drop case-insensitive duplicates, keeping the first spelling. */
+function uniqueEmails(emails: string[]): string[] {
+  return [...new Map(emails.map((email) => [email.trim().toLowerCase(), email.trim()])).values()];
 }

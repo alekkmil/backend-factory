@@ -296,7 +296,7 @@ model ShopSettings {
   deliveryFeeRules          Json
   siteContacts              Json
   cookieConfig              Json
-  coordinatorEmail          String?       @db.VarChar(320)
+  coordinatorEmails         String[]      @default([]) @db.VarChar(320)
   ready                     Boolean       @default(false)
   createdAt                 DateTime      @default(now()) @db.Timestamptz(3)
   updatedAt                 DateTime      @updatedAt @db.Timestamptz(3)
