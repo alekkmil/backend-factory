@@ -1,11 +1,11 @@
 import { ConflictException, Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { Prisma } from '../../../generated/prisma/client';
-import { CommercialEvaluator } from '../../common/commercial/commercial-evaluator';
+import { CommercialEvaluator, MAX_CART_MINOR } from '../../common/commercial/commercial-evaluator';
 import type { FulfilmentContext } from '../../common/commercial/commercial-evaluator';
 import { TransactionService } from '../../common/transactions/transaction.service';
 import { ProductReadService } from '../products/product-read.service';
 
-export const MAX_CART_MINOR = 200000n;
+export { MAX_CART_MINOR };
 
 export const CHECKOUT_QUOTE_INCLUDE = {
   policyVersionIdRelation: true,

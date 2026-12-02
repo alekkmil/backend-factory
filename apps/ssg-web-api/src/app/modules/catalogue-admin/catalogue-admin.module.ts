@@ -14,10 +14,11 @@ import { CatalogueVisibilityService } from './catalogue-visibility.service';
 import { CatalogueMediaRegistrationService } from './catalogue-media-registration.service';
 import { CategoryOrderController } from './category-order.controller';
 import { CategoryOrderService } from './category-order.service';
+import { OnlineSaleDiagnosticsController } from './online-sale-diagnostics.controller';
 
 @Module({
   imports: [PrismaModule, TransactionModule, OutboxModule, ProductReadModule],
-  controllers: [CategoryOrderController, CatalogueAdminController],
+  controllers: [CategoryOrderController, CatalogueAdminController, OnlineSaleDiagnosticsController],
   providers: [
     CatalogueAdminService,
     CategoryOrderService,
