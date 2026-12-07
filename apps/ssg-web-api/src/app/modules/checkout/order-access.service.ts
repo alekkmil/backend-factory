@@ -181,6 +181,7 @@ export class OrderAccessService {
 
   private async project(order: Prisma.OrderGetPayload<{ include: typeof ORDER_VIEW_INCLUDE }>) {
     const receiving = jsonObject(order.fulfilment);
+    const customer = jsonObject(order.customer);
     const items = order.from_OrderLine_orderId.map((line) => {
       const item = jsonObject(line.snapshot);
       if (
@@ -207,6 +208,13 @@ export class OrderAccessService {
       locale: order.locale,
       hold: paymentHold(order.paymentHoldExpiresAt, order.paymentHoldExpiredAt, attempt),
       items,
+      // The contact exactly as submitted with the quote; cardholder details are never returned.
+      contact: {
+        firstName: typeof customer.firstName === 'string' ? customer.firstName : null,
+        lastName: typeof customer.lastName === 'string' ? customer.lastName : null,
+        phone: typeof customer.phone === 'string' ? customer.phone : null,
+        email: typeof customer.email === 'string' ? customer.email : null,
+      },
       money: {
         currency: order.currency,
         subtotalMinor: order.itemsTotal.mul(100).toNumber(),
@@ -231,6 +239,8 @@ export class OrderAccessService {
           ? { addressSupplement: receiving.addressSupplement } : {}),
         ...(typeof receiving.deliveryNote === 'string' && receiving.deliveryNote
           ? { deliveryNote: receiving.deliveryNote } : {}),
+        ...(typeof receiving.pickupNote === 'string' && receiving.pickupNote
+          ? { pickupNote: receiving.pickupNote } : {}),
         ...(typeof receiving.office === 'string' ? { office: receiving.office } : {}),
         ...(typeof receiving.officeAddress === 'string' ? { officeAddress: receiving.officeAddress } : {}),
         ...(typeof receiving.cityId === 'string' ? { cityId: receiving.cityId } : {}),

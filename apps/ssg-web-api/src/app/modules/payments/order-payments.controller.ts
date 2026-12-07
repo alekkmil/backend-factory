@@ -9,7 +9,7 @@ import {
   Res,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
-import { GuestSessionService } from '../guest-session/guest-session.service';
+import { GuestSessionService, type RateLimitScope } from '../guest-session/guest-session.service';
 import { OrderAccessService } from '../checkout/order-access.service';
 import { PaymentService } from './payment.service';
 import { PaymentReconciliationService } from './payment-reconciliation.service';
@@ -30,7 +30,7 @@ export class OrderPaymentsController {
     @Res({ passthrough: true }) response: Response,
   ) {
     response.setHeader('Cache-Control', 'private, no-store');
-    const guestId = await this.authenticate(request);
+    const guestId = await this.authenticate(request, 'poll');
     return this.access.viewOwned(guestId, orderRef);
   }
 
@@ -55,15 +55,15 @@ export class OrderPaymentsController {
     @Res({ passthrough: true }) response: Response,
   ) {
     response.setHeader('Cache-Control', 'private, no-store');
-    const guestId = await this.authenticate(request);
+    const guestId = await this.authenticate(request, 'poll');
     // A browser return (incl. BORICA Back) proves nothing: ask the bank about an unresolved attempt.
     const unresolved = await this.payments.unresolvedAttemptId(guestId, orderRef);
     if (unresolved) await this.reconciliation.reconcileOnDemand(unresolved);
     return this.payments.result(guestId, orderRef);
   }
 
-  private async authenticate(request: Request): Promise<string> {
-    this.guests.enforceRateLimit(request.ip ?? 'unknown');
+  private async authenticate(request: Request, scope: RateLimitScope = 'write'): Promise<string> {
+    this.guests.enforceRateLimit(request.ip ?? 'unknown', scope);
     return this.guests.assertValidCsrf(
       request.headers.cookie, request.get('x-csrf-token'), request.get('origin'),
     );

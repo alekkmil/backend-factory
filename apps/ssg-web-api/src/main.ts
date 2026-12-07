@@ -45,7 +45,8 @@ async function bootstrap(): Promise<void> {
   app.enableCors({
     origin: config.getOrThrow<string>('CORS_ORIGINS').split(','),
     credentials: true,
-    exposedHeaders: ['X-Request-ID'],
+    // Without Retry-After here a cross-origin frontend cannot read how long a 429 asks it to wait.
+    exposedHeaders: ['X-Request-ID', 'Retry-After'],
   });
   app.useGlobalPipes(
     new ValidationPipe({

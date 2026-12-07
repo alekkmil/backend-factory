@@ -197,7 +197,7 @@
               }
             },
             "url": "{{baseUrl}}/api/guest-session",
-            "description": "Returns a CSRF token and expiry, and sets an HttpOnly Secure session cookie. The Origin must match a configured CORS_ORIGINS value. Keep the cookie in Postman's cookie jar for subsequent protected requests."
+            "description": "Returns {csrf_token, expires_at} and sets an HttpOnly Secure session cookie. The Origin must match a configured CORS_ORIGINS value. Keep the cookie in Postman's cookie jar for subsequent protected requests. Lifecycle: call ONCE per page load (including after a refresh or a BG/EN switch that reloads the page) and keep csrf_token in memory; the token is derived from the cookie and is not readable any other way. With a valid cookie the call resumes the SAME 24-hour session (same orders stay readable) and sets no new cookie; without one it creates a new session. Do not call it before every request or on every poll. If a protected request returns 401/403, call it once and repeat that request. Rate limits are per client IP per minute and counted separately: reads (payment-result, GET /orders/{orderRef}, GET /customer-order) 60; POST /guest-session 30; Econt locality/office lookups 60; writes (quotes, order commitment, payment-attempts, enquiries, order-access requests) 20. A 429 carries Retry-After = whole seconds until that budget resets (1-60; readable cross-origin via Access-Control-Expose-Headers). Wait at least that long before sending another request of that kind, keep the last valid result on screen and do not treat 429 as a payment or order failure."
           },
           "response": []
         }
@@ -248,13 +248,50 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"items\": [{ \"unitId\": \"{{checkoutUnitId}}\", \"quantity\": 1 }],\n  \"contact\": { \"firstName\": \"Ivan\", \"lastName\": \"Petrov\", \"email\": \"{{checkoutEmail}}\", \"phone\": \"{{checkoutPhone}}\" },\n  \"cardholder\": { \"name\": \"Ivan Petrov\", \"email\": \"{{checkoutEmail}}\", \"billingAddress\": \"Test Street 1\" },\n  \"receiving\": { \"method\": \"store_pickup\", \"country\": \"BG\" },\n  \"locale\": \"{{locale}}\"\n}",
+              "raw": "{\n  \"items\": [{ \"unitId\": \"{{checkoutUnitId}}\", \"quantity\": 1 }],\n  \"contact\": { \"firstName\": \"Ivan\", \"lastName\": \"Petrov\", \"email\": \"{{checkoutEmail}}\", \"phone\": \"{{checkoutPhone}}\" },\n  \"cardholder\": { \"name\": \"Ivan Petrov\", \"email\": \"{{checkoutEmail}}\", \"billingAddress\": \"Test Street 1\" },\n  \"receiving\": { \"method\": \"store_pickup\", \"country\": \"BG\", \"pickupNote\": \"Ще дойда след 18:00.\" },\n  \"locale\": \"{{locale}}\"\n}",
               "options": { "raw": { "language": "json" } }
             },
             "url": "{{baseUrl}}/api/checkout/quotes",
-            "description": "201/payable:true returns items/contact/receiving, terms {version,title,url}, money {currency,subtotalMinor,deliveryMinor,totalMinor}, limitMinor, quoteId/version/expiry; captures quote variables only, not order/payment keys. Review terms and authoritative amounts before commit. No reservation. Multiple units require distinct items each quantity:1. Above EUR 2000 returns 200 with payable:false, code:CART_TOTAL_LIMIT_EXCEEDED, limitMinor:200000,currency:EUR and no quote; capture clears stale quote variables. Pickup allows no delivery fields. Cardholder name must use Latin script (max 45), email max 254, billingAddress max 50; no PAN/expiry/CVV."
+            "description": "201/payable:true returns items/contact/receiving, terms {version,title,url}, money {currency,subtotalMinor,deliveryMinor,totalMinor}, limitMinor, quoteId/version/expiry; captures quote variables only, not order/payment keys. Review terms and authoritative amounts before commit. No reservation. Multiple units require distinct items each quantity:1. Above EUR 2000 returns 200 with payable:false, code:CART_TOTAL_LIMIT_EXCEEDED, limitMinor:200000,currency:EUR and no quote; capture clears stale quote variables. Pickup note: optional receiving.pickupNote (string, trimmed, max 1000 characters, plain text: no control characters and no < or >; omit it or send an empty string for no note). It is snapshotted with the quote, copied to the order, shown in the staff payment email and returned as receiving.pickupNote by the quote, GET /api/orders/{orderRef} and GET /api/customer-order. Pickup allows no delivery fields: recipientName, phone, locality, address, postalCode, addressSupplement, cityId, officeCode or deliveryNote return 400 FIELD_INVALID; likewise pickupNote with an Econt method returns 400 FIELD_INVALID (use deliveryNote there). Cardholder name must use Latin script (max 45), email max 254, billingAddress max 50; no PAN/expiry/CVV."
           },
-          "response": []
+          "response": [
+  {
+    "name": "201 payable pickup quote with pickupNote (example)",
+    "originalRequest": {
+      "method": "POST",
+      "header": [
+        {
+          "key": "Origin",
+          "value": "{{frontendOrigin}}"
+        },
+        {
+          "key": "X-CSRF-Token",
+          "value": "{{guestCsrfToken}}"
+        },
+        {
+          "key": "Content-Type",
+          "value": "application/json"
+        }
+      ],
+      "url": "{{baseUrl}}/api/checkout/quotes",
+      "description": "201/payable:true returns items/contact/receiving, terms {version,title,url}, money {currency,subtotalMinor,deliveryMinor,totalMinor}, limitMinor, quoteId/version/expiry; captures quote variables only, not order/payment keys. Review terms and authoritative amounts before commit. No reservation. Multiple units require distinct items each quantity:1. Above EUR 2000 returns 200 with payable:false, code:CART_TOTAL_LIMIT_EXCEEDED, limitMinor:200000,currency:EUR and no quote; capture clears stale quote variables. Pickup note: optional receiving.pickupNote (string, trimmed, max 1000 characters, plain text: no control characters and no < or >; omit it or send an empty string for no note). It is snapshotted with the quote, copied to the order, shown in the staff payment email and returned as receiving.pickupNote by the quote, GET /api/orders/{orderRef} and GET /api/customer-order. Pickup allows no delivery fields: recipientName, phone, locality, address, postalCode, addressSupplement, cityId, officeCode or deliveryNote return 400 FIELD_INVALID; likewise pickupNote with an Econt method returns 400 FIELD_INVALID (use deliveryNote there). Cardholder name must use Latin script (max 45), email max 254, billingAddress max 50; no PAN/expiry/CVV.",
+      "body": {
+        "mode": "raw",
+        "raw": "{\n  \"items\": [{ \"unitId\": \"{{checkoutUnitId}}\", \"quantity\": 1 }],\n  \"contact\": { \"firstName\": \"Ivan\", \"lastName\": \"Petrov\", \"email\": \"ivan.petrov@example.test\", \"phone\": \"0888123456\" },\n  \"cardholder\": { \"name\": \"Ivan Petrov\", \"email\": \"ivan.petrov@example.test\", \"billingAddress\": \"Test Street 1\" },\n  \"receiving\": { \"method\": \"store_pickup\", \"country\": \"BG\", \"pickupNote\": \"Ще дойда след 18:00.\" },\n  \"locale\": \"bg\"\n}"
+      }
+    },
+    "status": "Created",
+    "code": 201,
+    "_postman_previewlanguage": "json",
+    "header": [
+      {
+        "key": "Content-Type",
+        "value": "application/json"
+      }
+    ],
+    "body": "{\n  \"payable\": true,\n  \"quoteId\": \"7b1e2c0a-5d3f-4e8a-9c41-0f6a2b7d9e10\",\n  \"quoteVersion\": 1,\n  \"expiresAt\": \"2026-12-07T10:15:00.000Z\",\n  \"items\": [\n    {\n      \"unitId\": \"0d9f6a3e-2b7c-4c1d-8e5f-3a4b5c6d7e8f\",\n      \"title\": \"Златен пръстен с диамант\",\n      \"imageUrl\": \"https://cdn.example.test/products/ssg-000123/main.webp\",\n      \"productUrl\": \"https://ssg.bg/%D0%B1%D0%B8%D0%B6%D1%83%D1%82%D0%B0/%D0%BF%D1%80%D1%8A%D1%81%D1%82%D0%B5%D0%BD%D0%B8/zlaten-prasten-s-diamant\",\n      \"variant\": {\n        \"dimensions_mm\": null,\n        \"weight_g\": \"3.20\",\n        \"stone_weight_ct\": \"0.10\"\n      },\n      \"quantity\": 1,\n      \"unitPriceMinor\": 12000\n    }\n  ],\n  \"contact\": {\n    \"firstName\": \"Ivan\",\n    \"lastName\": \"Petrov\",\n    \"email\": \"ivan.petrov@example.test\",\n    \"phone\": \"+359888123456\"\n  },\n  \"receiving\": {\n    \"method\": \"store_pickup\",\n    \"country\": \"BG\",\n    \"pickupNote\": \"Ще дойда след 18:00.\"\n  },\n  \"terms\": {\n    \"version\": \"2026-11-21-v1\",\n    \"title\": \"Общи условия\",\n    \"url\": \"https://ssg.bg/%D0%BE%D0%B1%D1%89%D0%B8-%D1%83%D1%81%D0%BB%D0%BE%D0%B2%D0%B8%D1%8F\"\n  },\n  \"money\": {\n    \"currency\": \"EUR\",\n    \"subtotalMinor\": 12000,\n    \"deliveryMinor\": 0,\n    \"totalMinor\": 12000\n  },\n  \"limitMinor\": 200000\n}"
+  }
+]
         },
         {
           "name": "Create quote - Econt address",
@@ -640,9 +677,41 @@
               }
             ],
             "url": "{{baseUrl}}/api/orders/{{orderRef}}/payment-result",
-            "description": "Call on the BORICA return page (also after Back) and poll every 3-5 s while paymentState is awaiting_bank. If an attempt is unresolved, the backend first asks BORICA for its status (throttled, waits at most ~4 s); the browser return itself never proves cancellation, decline or payment. Per BORICA P-OM-41 §9.5.1 a Back/cancel (negative RC) can still turn into a payment within GUARDTIME, so it becomes 'cancelled' only after a status inquiry more than 16 minutes after the attempt started; until then the state is awaiting_bank. A signed issuer decline (ACTION 2) is final immediately. If customerMessage is present (BORICA CARDHOLDERINFO) the page MUST display it (P-OM-41 §3.2). 200 fields: orderNumber, attemptRef, attemptNumber, attemptsUsed, maxAttempts, outcome (pending|paid|cancelled|declined|failed), paymentState (not_started|awaiting_bank|paid|cancelled|declined|failed), messageKey (payment.awaiting_bank | payment.not_completed | payment.declined_retry | payment.declined | payment.paid | payment.failed | null), bankVerified, retry {allowed, reason: null|HOLD_EXPIRED|ATTEMPT_LIMIT_REACHED|REVIEW_REQUIRED, expiresAt}, hold {expiresAt, state}, totalMinor, currency, verifiedPaidMinor (paid only), optional unsigned customerMessage, nextAction. nextAction: back_to_review (no attempt, hold active), create_new_order (no retry possible), check_result (keep polling), retry_payment (show 'Complete payment'), view_order (paid), contact_support (staff review / legacy failure)."
+            "description": "Call on the BORICA return page (also after Back) and poll every 3-5 s while paymentState is awaiting_bank. If an attempt is unresolved, the backend first asks BORICA for its status (throttled, waits at most ~4 s); the browser return itself never proves cancellation, decline or payment. Per BORICA P-OM-41 §9.5.1 a Back/cancel (negative RC) can still turn into a payment within GUARDTIME, so it becomes 'cancelled' only after a status inquiry more than 16 minutes after the attempt started; until then the state is awaiting_bank. A signed issuer decline (ACTION 2) is final immediately. If customerMessage is present (BORICA CARDHOLDERINFO) the page MUST display it (P-OM-41 §3.2). 200 fields: orderNumber, attemptRef, attemptNumber, attemptsUsed, maxAttempts, outcome (pending|paid|cancelled|declined|failed), paymentState (not_started|awaiting_bank|paid|cancelled|declined|failed), messageKey (payment.awaiting_bank | payment.not_completed | payment.declined_retry | payment.declined | payment.paid | payment.failed | null), bankVerified, retry {allowed, reason: null|HOLD_EXPIRED|ATTEMPT_LIMIT_REACHED|REVIEW_REQUIRED, expiresAt}, hold {expiresAt, state}, totalMinor, currency, verifiedPaidMinor (paid only), optional unsigned customerMessage, nextAction. nextAction: back_to_review (no attempt, hold active), create_new_order (no retry possible), check_result (keep polling), retry_payment (show 'Complete payment'), view_order (paid), contact_support (staff review / legacy failure). Polling contract: send ONE request at a time, starting the next poll 3-5 s after the previous response has arrived (the request itself can take ~4 s; never overlap or run a second timer after refresh/Back/language switch), and only while nextAction is check_result; stop on any other nextAction. Nothing else is needed per poll: do not call POST /guest-session or GET /orders/{orderRef} inside the loop. This is the only endpoint to poll; read GET /orders/{orderRef} once for display. If a poll fails (network, 429, 5xx) keep showing the last valid result: pending stays pending and is never shown as paid or cancelled. Rate limits are per client IP per minute and counted separately: reads (payment-result, GET /orders/{orderRef}, GET /customer-order) 60; POST /guest-session 30; Econt locality/office lookups 60; writes (quotes, order commitment, payment-attempts, enquiries, order-access requests) 20. A 429 carries Retry-After = whole seconds until that budget resets (1-60; readable cross-origin via Access-Control-Expose-Headers). Wait at least that long before sending another request of that kind, keep the last valid result on screen and do not treat 429 as a payment or order failure."
           },
           "response": [
+{
+  "name": "429 rate limited (wait Retry-After, keep last result)",
+  "originalRequest": {
+    "method": "GET",
+    "header": [
+      {
+        "key": "Origin",
+        "value": "{{frontendOrigin}}"
+      },
+      {
+        "key": "X-CSRF-Token",
+        "value": "{{guestCsrfToken}}"
+      }
+    ],
+    "url": "{{baseUrl}}/api/orders/{{orderRef}}/payment-result",
+    "description": "Call on the BORICA return page (also after Back) and poll every 3-5 s while paymentState is awaiting_bank. If an attempt is unresolved, the backend first asks BORICA for its status (throttled, waits at most ~4 s); the browser return itself never proves cancellation, decline or payment. Per BORICA P-OM-41 §9.5.1 a Back/cancel (negative RC) can still turn into a payment within GUARDTIME, so it becomes 'cancelled' only after a status inquiry more than 16 minutes after the attempt started; until then the state is awaiting_bank. A signed issuer decline (ACTION 2) is final immediately. If customerMessage is present (BORICA CARDHOLDERINFO) the page MUST display it (P-OM-41 §3.2). 200 fields: orderNumber, attemptRef, attemptNumber, attemptsUsed, maxAttempts, outcome (pending|paid|cancelled|declined|failed), paymentState (not_started|awaiting_bank|paid|cancelled|declined|failed), messageKey (payment.awaiting_bank | payment.not_completed | payment.declined_retry | payment.declined | payment.paid | payment.failed | null), bankVerified, retry {allowed, reason: null|HOLD_EXPIRED|ATTEMPT_LIMIT_REACHED|REVIEW_REQUIRED, expiresAt}, hold {expiresAt, state}, totalMinor, currency, verifiedPaidMinor (paid only), optional unsigned customerMessage, nextAction. nextAction: back_to_review (no attempt, hold active), create_new_order (no retry possible), check_result (keep polling), retry_payment (show 'Complete payment'), view_order (paid), contact_support (staff review / legacy failure). Polling contract: send ONE request at a time, starting the next poll 3-5 s after the previous response has arrived (the request itself can take ~4 s; never overlap or run a second timer after refresh/Back/language switch), and only while nextAction is check_result; stop on any other nextAction. Nothing else is needed per poll: do not call POST /guest-session or GET /orders/{orderRef} inside the loop. This is the only endpoint to poll; read GET /orders/{orderRef} once for display. If a poll fails (network, 429, 5xx) keep showing the last valid result: pending stays pending and is never shown as paid or cancelled. Rate limits are per client IP per minute and counted separately: reads (payment-result, GET /orders/{orderRef}, GET /customer-order) 60; POST /guest-session 30; Econt locality/office lookups 60; writes (quotes, order commitment, payment-attempts, enquiries, order-access requests) 20. A 429 carries Retry-After = whole seconds until that budget resets (1-60; readable cross-origin via Access-Control-Expose-Headers). Wait at least that long before sending another request of that kind, keep the last valid result on screen and do not treat 429 as a payment or order failure."
+  },
+  "status": "Too Many Requests",
+  "code": 429,
+  "_postman_previewlanguage": "json",
+  "header": [
+    {
+      "key": "Content-Type",
+      "value": "application/json"
+    },
+    {
+      "key": "Retry-After",
+      "value": "37"
+    }
+  ],
+  "body": "{\n  \"code\": \"TEMPORARY_UNAVAILABLE\",\n  \"message_key\": \"errors.temporary_unavailable\",\n  \"correlation_id\": \"b11b3b33-6ed2-44d6-b1a5-0d6a5a97d932\"\n}"
+},
             {
               "name": "Awaiting bank (pending / unknown)",
               "originalRequest": {
@@ -658,7 +727,7 @@
                   }
                 ],
                 "url": "{{baseUrl}}/api/orders/{{orderRef}}/payment-result",
-                "description": "Call on the BORICA return page (also after Back) and poll every 3-5 s while paymentState is awaiting_bank. If an attempt is unresolved, the backend first asks BORICA for its status (throttled, waits at most ~4 s); the browser return itself never proves cancellation, decline or payment. Per BORICA P-OM-41 §9.5.1 a Back/cancel (negative RC) can still turn into a payment within GUARDTIME, so it becomes 'cancelled' only after a status inquiry more than 16 minutes after the attempt started; until then the state is awaiting_bank. A signed issuer decline (ACTION 2) is final immediately. If customerMessage is present (BORICA CARDHOLDERINFO) the page MUST display it (P-OM-41 §3.2). 200 fields: orderNumber, attemptRef, attemptNumber, attemptsUsed, maxAttempts, outcome (pending|paid|cancelled|declined|failed), paymentState (not_started|awaiting_bank|paid|cancelled|declined|failed), messageKey (payment.awaiting_bank | payment.not_completed | payment.declined_retry | payment.declined | payment.paid | payment.failed | null), bankVerified, retry {allowed, reason: null|HOLD_EXPIRED|ATTEMPT_LIMIT_REACHED|REVIEW_REQUIRED, expiresAt}, hold {expiresAt, state}, totalMinor, currency, verifiedPaidMinor (paid only), optional unsigned customerMessage, nextAction. nextAction: back_to_review (no attempt, hold active), create_new_order (no retry possible), check_result (keep polling), retry_payment (show 'Complete payment'), view_order (paid), contact_support (staff review / legacy failure)."
+                "description": "Call on the BORICA return page (also after Back) and poll every 3-5 s while paymentState is awaiting_bank. If an attempt is unresolved, the backend first asks BORICA for its status (throttled, waits at most ~4 s); the browser return itself never proves cancellation, decline or payment. Per BORICA P-OM-41 §9.5.1 a Back/cancel (negative RC) can still turn into a payment within GUARDTIME, so it becomes 'cancelled' only after a status inquiry more than 16 minutes after the attempt started; until then the state is awaiting_bank. A signed issuer decline (ACTION 2) is final immediately. If customerMessage is present (BORICA CARDHOLDERINFO) the page MUST display it (P-OM-41 §3.2). 200 fields: orderNumber, attemptRef, attemptNumber, attemptsUsed, maxAttempts, outcome (pending|paid|cancelled|declined|failed), paymentState (not_started|awaiting_bank|paid|cancelled|declined|failed), messageKey (payment.awaiting_bank | payment.not_completed | payment.declined_retry | payment.declined | payment.paid | payment.failed | null), bankVerified, retry {allowed, reason: null|HOLD_EXPIRED|ATTEMPT_LIMIT_REACHED|REVIEW_REQUIRED, expiresAt}, hold {expiresAt, state}, totalMinor, currency, verifiedPaidMinor (paid only), optional unsigned customerMessage, nextAction. nextAction: back_to_review (no attempt, hold active), create_new_order (no retry possible), check_result (keep polling), retry_payment (show 'Complete payment'), view_order (paid), contact_support (staff review / legacy failure). Polling contract: send ONE request at a time, starting the next poll 3-5 s after the previous response has arrived (the request itself can take ~4 s; never overlap or run a second timer after refresh/Back/language switch), and only while nextAction is check_result; stop on any other nextAction. Nothing else is needed per poll: do not call POST /guest-session or GET /orders/{orderRef} inside the loop. This is the only endpoint to poll; read GET /orders/{orderRef} once for display. If a poll fails (network, 429, 5xx) keep showing the last valid result: pending stays pending and is never shown as paid or cancelled. Rate limits are per client IP per minute and counted separately: reads (payment-result, GET /orders/{orderRef}, GET /customer-order) 60; POST /guest-session 30; Econt locality/office lookups 60; writes (quotes, order commitment, payment-attempts, enquiries, order-access requests) 20. A 429 carries Retry-After = whole seconds until that budget resets (1-60; readable cross-origin via Access-Control-Expose-Headers). Wait at least that long before sending another request of that kind, keep the last valid result on screen and do not treat 429 as a payment or order failure."
               },
               "status": "OK",
               "code": 200,
@@ -686,7 +755,7 @@
                   }
                 ],
                 "url": "{{baseUrl}}/api/orders/{{orderRef}}/payment-result",
-                "description": "Call on the BORICA return page (also after Back) and poll every 3-5 s while paymentState is awaiting_bank. If an attempt is unresolved, the backend first asks BORICA for its status (throttled, waits at most ~4 s); the browser return itself never proves cancellation, decline or payment. Per BORICA P-OM-41 §9.5.1 a Back/cancel (negative RC) can still turn into a payment within GUARDTIME, so it becomes 'cancelled' only after a status inquiry more than 16 minutes after the attempt started; until then the state is awaiting_bank. A signed issuer decline (ACTION 2) is final immediately. If customerMessage is present (BORICA CARDHOLDERINFO) the page MUST display it (P-OM-41 §3.2). 200 fields: orderNumber, attemptRef, attemptNumber, attemptsUsed, maxAttempts, outcome (pending|paid|cancelled|declined|failed), paymentState (not_started|awaiting_bank|paid|cancelled|declined|failed), messageKey (payment.awaiting_bank | payment.not_completed | payment.declined_retry | payment.declined | payment.paid | payment.failed | null), bankVerified, retry {allowed, reason: null|HOLD_EXPIRED|ATTEMPT_LIMIT_REACHED|REVIEW_REQUIRED, expiresAt}, hold {expiresAt, state}, totalMinor, currency, verifiedPaidMinor (paid only), optional unsigned customerMessage, nextAction. nextAction: back_to_review (no attempt, hold active), create_new_order (no retry possible), check_result (keep polling), retry_payment (show 'Complete payment'), view_order (paid), contact_support (staff review / legacy failure)."
+                "description": "Call on the BORICA return page (also after Back) and poll every 3-5 s while paymentState is awaiting_bank. If an attempt is unresolved, the backend first asks BORICA for its status (throttled, waits at most ~4 s); the browser return itself never proves cancellation, decline or payment. Per BORICA P-OM-41 §9.5.1 a Back/cancel (negative RC) can still turn into a payment within GUARDTIME, so it becomes 'cancelled' only after a status inquiry more than 16 minutes after the attempt started; until then the state is awaiting_bank. A signed issuer decline (ACTION 2) is final immediately. If customerMessage is present (BORICA CARDHOLDERINFO) the page MUST display it (P-OM-41 §3.2). 200 fields: orderNumber, attemptRef, attemptNumber, attemptsUsed, maxAttempts, outcome (pending|paid|cancelled|declined|failed), paymentState (not_started|awaiting_bank|paid|cancelled|declined|failed), messageKey (payment.awaiting_bank | payment.not_completed | payment.declined_retry | payment.declined | payment.paid | payment.failed | null), bankVerified, retry {allowed, reason: null|HOLD_EXPIRED|ATTEMPT_LIMIT_REACHED|REVIEW_REQUIRED, expiresAt}, hold {expiresAt, state}, totalMinor, currency, verifiedPaidMinor (paid only), optional unsigned customerMessage, nextAction. nextAction: back_to_review (no attempt, hold active), create_new_order (no retry possible), check_result (keep polling), retry_payment (show 'Complete payment'), view_order (paid), contact_support (staff review / legacy failure). Polling contract: send ONE request at a time, starting the next poll 3-5 s after the previous response has arrived (the request itself can take ~4 s; never overlap or run a second timer after refresh/Back/language switch), and only while nextAction is check_result; stop on any other nextAction. Nothing else is needed per poll: do not call POST /guest-session or GET /orders/{orderRef} inside the loop. This is the only endpoint to poll; read GET /orders/{orderRef} once for display. If a poll fails (network, 429, 5xx) keep showing the last valid result: pending stays pending and is never shown as paid or cancelled. Rate limits are per client IP per minute and counted separately: reads (payment-result, GET /orders/{orderRef}, GET /customer-order) 60; POST /guest-session 30; Econt locality/office lookups 60; writes (quotes, order commitment, payment-attempts, enquiries, order-access requests) 20. A 429 carries Retry-After = whole seconds until that budget resets (1-60; readable cross-origin via Access-Control-Expose-Headers). Wait at least that long before sending another request of that kind, keep the last valid result on screen and do not treat 429 as a payment or order failure."
               },
               "status": "OK",
               "code": 200,
@@ -714,7 +783,7 @@
                   }
                 ],
                 "url": "{{baseUrl}}/api/orders/{{orderRef}}/payment-result",
-                "description": "Call on the BORICA return page (also after Back) and poll every 3-5 s while paymentState is awaiting_bank. If an attempt is unresolved, the backend first asks BORICA for its status (throttled, waits at most ~4 s); the browser return itself never proves cancellation, decline or payment. Per BORICA P-OM-41 §9.5.1 a Back/cancel (negative RC) can still turn into a payment within GUARDTIME, so it becomes 'cancelled' only after a status inquiry more than 16 minutes after the attempt started; until then the state is awaiting_bank. A signed issuer decline (ACTION 2) is final immediately. If customerMessage is present (BORICA CARDHOLDERINFO) the page MUST display it (P-OM-41 §3.2). 200 fields: orderNumber, attemptRef, attemptNumber, attemptsUsed, maxAttempts, outcome (pending|paid|cancelled|declined|failed), paymentState (not_started|awaiting_bank|paid|cancelled|declined|failed), messageKey (payment.awaiting_bank | payment.not_completed | payment.declined_retry | payment.declined | payment.paid | payment.failed | null), bankVerified, retry {allowed, reason: null|HOLD_EXPIRED|ATTEMPT_LIMIT_REACHED|REVIEW_REQUIRED, expiresAt}, hold {expiresAt, state}, totalMinor, currency, verifiedPaidMinor (paid only), optional unsigned customerMessage, nextAction. nextAction: back_to_review (no attempt, hold active), create_new_order (no retry possible), check_result (keep polling), retry_payment (show 'Complete payment'), view_order (paid), contact_support (staff review / legacy failure)."
+                "description": "Call on the BORICA return page (also after Back) and poll every 3-5 s while paymentState is awaiting_bank. If an attempt is unresolved, the backend first asks BORICA for its status (throttled, waits at most ~4 s); the browser return itself never proves cancellation, decline or payment. Per BORICA P-OM-41 §9.5.1 a Back/cancel (negative RC) can still turn into a payment within GUARDTIME, so it becomes 'cancelled' only after a status inquiry more than 16 minutes after the attempt started; until then the state is awaiting_bank. A signed issuer decline (ACTION 2) is final immediately. If customerMessage is present (BORICA CARDHOLDERINFO) the page MUST display it (P-OM-41 §3.2). 200 fields: orderNumber, attemptRef, attemptNumber, attemptsUsed, maxAttempts, outcome (pending|paid|cancelled|declined|failed), paymentState (not_started|awaiting_bank|paid|cancelled|declined|failed), messageKey (payment.awaiting_bank | payment.not_completed | payment.declined_retry | payment.declined | payment.paid | payment.failed | null), bankVerified, retry {allowed, reason: null|HOLD_EXPIRED|ATTEMPT_LIMIT_REACHED|REVIEW_REQUIRED, expiresAt}, hold {expiresAt, state}, totalMinor, currency, verifiedPaidMinor (paid only), optional unsigned customerMessage, nextAction. nextAction: back_to_review (no attempt, hold active), create_new_order (no retry possible), check_result (keep polling), retry_payment (show 'Complete payment'), view_order (paid), contact_support (staff review / legacy failure). Polling contract: send ONE request at a time, starting the next poll 3-5 s after the previous response has arrived (the request itself can take ~4 s; never overlap or run a second timer after refresh/Back/language switch), and only while nextAction is check_result; stop on any other nextAction. Nothing else is needed per poll: do not call POST /guest-session or GET /orders/{orderRef} inside the loop. This is the only endpoint to poll; read GET /orders/{orderRef} once for display. If a poll fails (network, 429, 5xx) keep showing the last valid result: pending stays pending and is never shown as paid or cancelled. Rate limits are per client IP per minute and counted separately: reads (payment-result, GET /orders/{orderRef}, GET /customer-order) 60; POST /guest-session 30; Econt locality/office lookups 60; writes (quotes, order commitment, payment-attempts, enquiries, order-access requests) 20. A 429 carries Retry-After = whole seconds until that budget resets (1-60; readable cross-origin via Access-Control-Expose-Headers). Wait at least that long before sending another request of that kind, keep the last valid result on screen and do not treat 429 as a payment or order failure."
               },
               "status": "OK",
               "code": 200,
@@ -742,7 +811,7 @@
                   }
                 ],
                 "url": "{{baseUrl}}/api/orders/{{orderRef}}/payment-result",
-                "description": "Call on the BORICA return page (also after Back) and poll every 3-5 s while paymentState is awaiting_bank. If an attempt is unresolved, the backend first asks BORICA for its status (throttled, waits at most ~4 s); the browser return itself never proves cancellation, decline or payment. Per BORICA P-OM-41 §9.5.1 a Back/cancel (negative RC) can still turn into a payment within GUARDTIME, so it becomes 'cancelled' only after a status inquiry more than 16 minutes after the attempt started; until then the state is awaiting_bank. A signed issuer decline (ACTION 2) is final immediately. If customerMessage is present (BORICA CARDHOLDERINFO) the page MUST display it (P-OM-41 §3.2). 200 fields: orderNumber, attemptRef, attemptNumber, attemptsUsed, maxAttempts, outcome (pending|paid|cancelled|declined|failed), paymentState (not_started|awaiting_bank|paid|cancelled|declined|failed), messageKey (payment.awaiting_bank | payment.not_completed | payment.declined_retry | payment.declined | payment.paid | payment.failed | null), bankVerified, retry {allowed, reason: null|HOLD_EXPIRED|ATTEMPT_LIMIT_REACHED|REVIEW_REQUIRED, expiresAt}, hold {expiresAt, state}, totalMinor, currency, verifiedPaidMinor (paid only), optional unsigned customerMessage, nextAction. nextAction: back_to_review (no attempt, hold active), create_new_order (no retry possible), check_result (keep polling), retry_payment (show 'Complete payment'), view_order (paid), contact_support (staff review / legacy failure)."
+                "description": "Call on the BORICA return page (also after Back) and poll every 3-5 s while paymentState is awaiting_bank. If an attempt is unresolved, the backend first asks BORICA for its status (throttled, waits at most ~4 s); the browser return itself never proves cancellation, decline or payment. Per BORICA P-OM-41 §9.5.1 a Back/cancel (negative RC) can still turn into a payment within GUARDTIME, so it becomes 'cancelled' only after a status inquiry more than 16 minutes after the attempt started; until then the state is awaiting_bank. A signed issuer decline (ACTION 2) is final immediately. If customerMessage is present (BORICA CARDHOLDERINFO) the page MUST display it (P-OM-41 §3.2). 200 fields: orderNumber, attemptRef, attemptNumber, attemptsUsed, maxAttempts, outcome (pending|paid|cancelled|declined|failed), paymentState (not_started|awaiting_bank|paid|cancelled|declined|failed), messageKey (payment.awaiting_bank | payment.not_completed | payment.declined_retry | payment.declined | payment.paid | payment.failed | null), bankVerified, retry {allowed, reason: null|HOLD_EXPIRED|ATTEMPT_LIMIT_REACHED|REVIEW_REQUIRED, expiresAt}, hold {expiresAt, state}, totalMinor, currency, verifiedPaidMinor (paid only), optional unsigned customerMessage, nextAction. nextAction: back_to_review (no attempt, hold active), create_new_order (no retry possible), check_result (keep polling), retry_payment (show 'Complete payment'), view_order (paid), contact_support (staff review / legacy failure). Polling contract: send ONE request at a time, starting the next poll 3-5 s after the previous response has arrived (the request itself can take ~4 s; never overlap or run a second timer after refresh/Back/language switch), and only while nextAction is check_result; stop on any other nextAction. Nothing else is needed per poll: do not call POST /guest-session or GET /orders/{orderRef} inside the loop. This is the only endpoint to poll; read GET /orders/{orderRef} once for display. If a poll fails (network, 429, 5xx) keep showing the last valid result: pending stays pending and is never shown as paid or cancelled. Rate limits are per client IP per minute and counted separately: reads (payment-result, GET /orders/{orderRef}, GET /customer-order) 60; POST /guest-session 30; Econt locality/office lookups 60; writes (quotes, order commitment, payment-attempts, enquiries, order-access requests) 20. A 429 carries Retry-After = whole seconds until that budget resets (1-60; readable cross-origin via Access-Control-Expose-Headers). Wait at least that long before sending another request of that kind, keep the last valid result on screen and do not treat 429 as a payment or order failure."
               },
               "status": "OK",
               "code": 200,
@@ -770,7 +839,7 @@
                   }
                 ],
                 "url": "{{baseUrl}}/api/orders/{{orderRef}}/payment-result",
-                "description": "Call on the BORICA return page (also after Back) and poll every 3-5 s while paymentState is awaiting_bank. If an attempt is unresolved, the backend first asks BORICA for its status (throttled, waits at most ~4 s); the browser return itself never proves cancellation, decline or payment. Per BORICA P-OM-41 §9.5.1 a Back/cancel (negative RC) can still turn into a payment within GUARDTIME, so it becomes 'cancelled' only after a status inquiry more than 16 minutes after the attempt started; until then the state is awaiting_bank. A signed issuer decline (ACTION 2) is final immediately. If customerMessage is present (BORICA CARDHOLDERINFO) the page MUST display it (P-OM-41 §3.2). 200 fields: orderNumber, attemptRef, attemptNumber, attemptsUsed, maxAttempts, outcome (pending|paid|cancelled|declined|failed), paymentState (not_started|awaiting_bank|paid|cancelled|declined|failed), messageKey (payment.awaiting_bank | payment.not_completed | payment.declined_retry | payment.declined | payment.paid | payment.failed | null), bankVerified, retry {allowed, reason: null|HOLD_EXPIRED|ATTEMPT_LIMIT_REACHED|REVIEW_REQUIRED, expiresAt}, hold {expiresAt, state}, totalMinor, currency, verifiedPaidMinor (paid only), optional unsigned customerMessage, nextAction. nextAction: back_to_review (no attempt, hold active), create_new_order (no retry possible), check_result (keep polling), retry_payment (show 'Complete payment'), view_order (paid), contact_support (staff review / legacy failure)."
+                "description": "Call on the BORICA return page (also after Back) and poll every 3-5 s while paymentState is awaiting_bank. If an attempt is unresolved, the backend first asks BORICA for its status (throttled, waits at most ~4 s); the browser return itself never proves cancellation, decline or payment. Per BORICA P-OM-41 §9.5.1 a Back/cancel (negative RC) can still turn into a payment within GUARDTIME, so it becomes 'cancelled' only after a status inquiry more than 16 minutes after the attempt started; until then the state is awaiting_bank. A signed issuer decline (ACTION 2) is final immediately. If customerMessage is present (BORICA CARDHOLDERINFO) the page MUST display it (P-OM-41 §3.2). 200 fields: orderNumber, attemptRef, attemptNumber, attemptsUsed, maxAttempts, outcome (pending|paid|cancelled|declined|failed), paymentState (not_started|awaiting_bank|paid|cancelled|declined|failed), messageKey (payment.awaiting_bank | payment.not_completed | payment.declined_retry | payment.declined | payment.paid | payment.failed | null), bankVerified, retry {allowed, reason: null|HOLD_EXPIRED|ATTEMPT_LIMIT_REACHED|REVIEW_REQUIRED, expiresAt}, hold {expiresAt, state}, totalMinor, currency, verifiedPaidMinor (paid only), optional unsigned customerMessage, nextAction. nextAction: back_to_review (no attempt, hold active), create_new_order (no retry possible), check_result (keep polling), retry_payment (show 'Complete payment'), view_order (paid), contact_support (staff review / legacy failure). Polling contract: send ONE request at a time, starting the next poll 3-5 s after the previous response has arrived (the request itself can take ~4 s; never overlap or run a second timer after refresh/Back/language switch), and only while nextAction is check_result; stop on any other nextAction. Nothing else is needed per poll: do not call POST /guest-session or GET /orders/{orderRef} inside the loop. This is the only endpoint to poll; read GET /orders/{orderRef} once for display. If a poll fails (network, 429, 5xx) keep showing the last valid result: pending stays pending and is never shown as paid or cancelled. Rate limits are per client IP per minute and counted separately: reads (payment-result, GET /orders/{orderRef}, GET /customer-order) 60; POST /guest-session 30; Econt locality/office lookups 60; writes (quotes, order commitment, payment-attempts, enquiries, order-access requests) 20. A 429 carries Retry-After = whole seconds until that budget resets (1-60; readable cross-origin via Access-Control-Expose-Headers). Wait at least that long before sending another request of that kind, keep the last valid result on screen and do not treat 429 as a payment or order failure."
               },
               "status": "OK",
               "code": 200,
@@ -818,9 +887,98 @@
               { "key": "X-CSRF-Token", "value": "{{guestCsrfToken}}" }
             ],
             "url": "{{baseUrl}}/api/orders/{{orderRef}}",
-            "description": "Requires the SAME guest owner as order commitment. Returns orderNumber, createdAt, locale, hold:{expiresAt,state}, items, money, payment, receiving and nextAction without internal stock/reservation identifiers. Older orders have hold.state:legacy and expiresAt:null. A public orderNumber is never access authorization. After guest expiry use emailed one-order access."
+            "description": "Requires the SAME guest owner as order commitment. Returns orderNumber, createdAt, locale, hold:{expiresAt,state}, items, contact, money, payment, receiving and nextAction without internal stock/reservation identifiers. contact is always present and is the snapshot submitted with the quote: {firstName, lastName, phone, email} (phone as normalized, e.g. +359...); cardholder details are never returned. receiving echoes the saved snapshot: for store_pickup {method, country, pickupNote?}; for Econt also recipientName, phone, locality, address/office fields and deliveryNote?. Notes are omitted when none was saved. This is a display read, not a polling endpoint: load it once when the order page opens (and after payment-result reports paid); poll payment-result instead. Older orders have hold.state:legacy and expiresAt:null. A public orderNumber is never access authorization. After guest expiry use emailed one-order access. Rate limits are per client IP per minute and counted separately: reads (payment-result, GET /orders/{orderRef}, GET /customer-order) 60; POST /guest-session 30; Econt locality/office lookups 60; writes (quotes, order commitment, payment-attempts, enquiries, order-access requests) 20. A 429 carries Retry-After = whole seconds until that budget resets (1-60; readable cross-origin via Access-Control-Expose-Headers). Wait at least that long before sending another request of that kind, keep the last valid result on screen and do not treat 429 as a payment or order failure."
           },
-          "response": []
+          "response": [
+  {
+    "name": "200 paid pickup order with contact and pickupNote (example)",
+    "originalRequest": {
+      "method": "GET",
+      "header": [
+        {
+          "key": "Origin",
+          "value": "{{frontendOrigin}}"
+        },
+        {
+          "key": "X-CSRF-Token",
+          "value": "{{guestCsrfToken}}"
+        }
+      ],
+      "url": "{{baseUrl}}/api/orders/{{orderRef}}",
+      "description": "Requires the SAME guest owner as order commitment. Returns orderNumber, createdAt, locale, hold:{expiresAt,state}, items, contact, money, payment, receiving and nextAction without internal stock/reservation identifiers. contact is always present and is the snapshot submitted with the quote: {firstName, lastName, phone, email} (phone as normalized, e.g. +359...); cardholder details are never returned. receiving echoes the saved snapshot: for store_pickup {method, country, pickupNote?}; for Econt also recipientName, phone, locality, address/office fields and deliveryNote?. Notes are omitted when none was saved. This is a display read, not a polling endpoint: load it once when the order page opens (and after payment-result reports paid); poll payment-result instead. Older orders have hold.state:legacy and expiresAt:null. A public orderNumber is never access authorization. After guest expiry use emailed one-order access. Rate limits are per client IP per minute and counted separately: reads (payment-result, GET /orders/{orderRef}, GET /customer-order) 60; POST /guest-session 30; Econt locality/office lookups 60; writes (quotes, order commitment, payment-attempts, enquiries, order-access requests) 20. A 429 carries Retry-After = whole seconds until that budget resets (1-60; readable cross-origin via Access-Control-Expose-Headers). Wait at least that long before sending another request of that kind, keep the last valid result on screen and do not treat 429 as a payment or order failure."
+    },
+    "status": "OK",
+    "code": 200,
+    "_postman_previewlanguage": "json",
+    "header": [
+      {
+        "key": "Content-Type",
+        "value": "application/json"
+      }
+    ],
+    "body": "{\n  \"orderNumber\": \"SSG-C42AE1865A0A8287E80210FC\",\n  \"createdAt\": \"2026-12-07T10:05:00.000Z\",\n  \"locale\": \"bg\",\n  \"hold\": {\n    \"expiresAt\": \"2026-12-07T10:15:00.000Z\",\n    \"state\": \"payment_verified\"\n  },\n  \"items\": [\n    {\n      \"title\": \"Златен пръстен с диамант\",\n      \"imageUrl\": \"https://cdn.example.test/products/ssg-000123/main.webp\",\n      \"variant\": {\n        \"dimensions_mm\": null,\n        \"weight_g\": \"3.20\",\n        \"stone_weight_ct\": \"0.10\"\n      },\n      \"quantity\": 1,\n      \"unitPriceMinor\": 12000\n    }\n  ],\n  \"contact\": {\n    \"firstName\": \"Ivan\",\n    \"lastName\": \"Petrov\",\n    \"email\": \"ivan.petrov@example.test\",\n    \"phone\": \"+359888123456\"\n  },\n  \"money\": {\n    \"currency\": \"EUR\",\n    \"subtotalMinor\": 12000,\n    \"deliveryMinor\": 0,\n    \"totalMinor\": 12000\n  },\n  \"payment\": {\n    \"outcome\": \"paid\",\n    \"bankVerified\": true,\n    \"verifiedPaidMinor\": 12000\n  },\n  \"receiving\": {\n    \"method\": \"store_pickup\",\n    \"country\": \"BG\",\n    \"pickupNote\": \"Ще дойда след 18:00.\"\n  },\n  \"nextAction\": \"view_order\"\n}"
+  },
+  {
+    "name": "200 unpaid Econt address order with contact and deliveryNote (example)",
+    "originalRequest": {
+      "method": "GET",
+      "header": [
+        {
+          "key": "Origin",
+          "value": "{{frontendOrigin}}"
+        },
+        {
+          "key": "X-CSRF-Token",
+          "value": "{{guestCsrfToken}}"
+        }
+      ],
+      "url": "{{baseUrl}}/api/orders/{{orderRef}}",
+      "description": "Requires the SAME guest owner as order commitment. Returns orderNumber, createdAt, locale, hold:{expiresAt,state}, items, contact, money, payment, receiving and nextAction without internal stock/reservation identifiers. contact is always present and is the snapshot submitted with the quote: {firstName, lastName, phone, email} (phone as normalized, e.g. +359...); cardholder details are never returned. receiving echoes the saved snapshot: for store_pickup {method, country, pickupNote?}; for Econt also recipientName, phone, locality, address/office fields and deliveryNote?. Notes are omitted when none was saved. This is a display read, not a polling endpoint: load it once when the order page opens (and after payment-result reports paid); poll payment-result instead. Older orders have hold.state:legacy and expiresAt:null. A public orderNumber is never access authorization. After guest expiry use emailed one-order access. Rate limits are per client IP per minute and counted separately: reads (payment-result, GET /orders/{orderRef}, GET /customer-order) 60; POST /guest-session 30; Econt locality/office lookups 60; writes (quotes, order commitment, payment-attempts, enquiries, order-access requests) 20. A 429 carries Retry-After = whole seconds until that budget resets (1-60; readable cross-origin via Access-Control-Expose-Headers). Wait at least that long before sending another request of that kind, keep the last valid result on screen and do not treat 429 as a payment or order failure."
+    },
+    "status": "OK",
+    "code": 200,
+    "_postman_previewlanguage": "json",
+    "header": [
+      {
+        "key": "Content-Type",
+        "value": "application/json"
+      }
+    ],
+    "body": "{\n  \"orderNumber\": \"SSG-C42AE1865A0A8287E80210FC\",\n  \"createdAt\": \"2026-12-07T10:05:00.000Z\",\n  \"locale\": \"bg\",\n  \"hold\": {\n    \"expiresAt\": \"2026-12-07T10:15:00.000Z\",\n    \"state\": \"payment_pending\"\n  },\n  \"items\": [\n    {\n      \"title\": \"Златен пръстен с диамант\",\n      \"imageUrl\": \"https://cdn.example.test/products/ssg-000123/main.webp\",\n      \"variant\": {\n        \"dimensions_mm\": null,\n        \"weight_g\": \"3.20\",\n        \"stone_weight_ct\": \"0.10\"\n      },\n      \"quantity\": 1,\n      \"unitPriceMinor\": 12000\n    }\n  ],\n  \"contact\": {\n    \"firstName\": \"Ivan\",\n    \"lastName\": \"Petrov\",\n    \"email\": \"ivan.petrov@example.test\",\n    \"phone\": \"+359888123456\"\n  },\n  \"money\": {\n    \"currency\": \"EUR\",\n    \"subtotalMinor\": 12000,\n    \"deliveryMinor\": 0,\n    \"totalMinor\": 12000\n  },\n  \"payment\": {\n    \"outcome\": \"pending\",\n    \"bankVerified\": false\n  },\n  \"receiving\": {\n    \"method\": \"econt_address\",\n    \"country\": \"BG\",\n    \"recipientName\": \"Ivan Petrov\",\n    \"phone\": \"+359888123456\",\n    \"locality\": \"София\",\n    \"address\": \"ул. Тестова 1\",\n    \"deliveryNote\": \"Звънец 3\"\n  },\n  \"nextAction\": \"view_order\"\n}"
+  },
+  {
+    "name": "429 rate limited",
+    "originalRequest": {
+      "method": "GET",
+      "header": [
+        {
+          "key": "Origin",
+          "value": "{{frontendOrigin}}"
+        },
+        {
+          "key": "X-CSRF-Token",
+          "value": "{{guestCsrfToken}}"
+        }
+      ],
+      "url": "{{baseUrl}}/api/orders/{{orderRef}}",
+      "description": "Requires the SAME guest owner as order commitment. Returns orderNumber, createdAt, locale, hold:{expiresAt,state}, items, contact, money, payment, receiving and nextAction without internal stock/reservation identifiers. contact is always present and is the snapshot submitted with the quote: {firstName, lastName, phone, email} (phone as normalized, e.g. +359...); cardholder details are never returned. receiving echoes the saved snapshot: for store_pickup {method, country, pickupNote?}; for Econt also recipientName, phone, locality, address/office fields and deliveryNote?. Notes are omitted when none was saved. This is a display read, not a polling endpoint: load it once when the order page opens (and after payment-result reports paid); poll payment-result instead. Older orders have hold.state:legacy and expiresAt:null. A public orderNumber is never access authorization. After guest expiry use emailed one-order access. Rate limits are per client IP per minute and counted separately: reads (payment-result, GET /orders/{orderRef}, GET /customer-order) 60; POST /guest-session 30; Econt locality/office lookups 60; writes (quotes, order commitment, payment-attempts, enquiries, order-access requests) 20. A 429 carries Retry-After = whole seconds until that budget resets (1-60; readable cross-origin via Access-Control-Expose-Headers). Wait at least that long before sending another request of that kind, keep the last valid result on screen and do not treat 429 as a payment or order failure."
+    },
+    "status": "Too Many Requests",
+    "code": 429,
+    "_postman_previewlanguage": "json",
+    "header": [
+      {
+        "key": "Content-Type",
+        "value": "application/json"
+      },
+      {
+        "key": "Retry-After",
+        "value": "37"
+      }
+    ],
+    "body": "{\n  \"code\": \"TEMPORARY_UNAVAILABLE\",\n  \"message_key\": \"errors.temporary_unavailable\",\n  \"correlation_id\": \"b11b3b33-6ed2-44d6-b1a5-0d6a5a97d932\"\n}"
+  }
+]
         }
       ]
     },
@@ -902,7 +1060,7 @@
               { "key": "X-CSRF-Token", "value": "{{guestCsrfToken}}" }
             ],
             "url": "{{baseUrl}}/api/customer-order",
-            "description": "Requires guest cookie+CSRF plus the exchanged one-order cookie bound to that guest. No order ID or public number is supplied. Returns only the linked customer-safe commercial snapshot. Missing/expired/wrong-guest cookie returns ACCESS_INVALID; it cannot enumerate or read another order."
+            "description": "Requires guest cookie+CSRF plus the exchanged one-order cookie bound to that guest. No order ID or public number is supplied. Returns only the linked customer-safe commercial snapshot. Missing/expired/wrong-guest cookie returns ACCESS_INVALID; it cannot enumerate or read another order. Same body as GET /api/orders/{orderRef}, including contact {firstName, lastName, phone, email} and receiving.pickupNote / receiving.deliveryNote when saved."
           },
           "response": []
         }
