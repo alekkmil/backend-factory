@@ -145,8 +145,10 @@ export class StaffPaymentNotificationService {
     let receivingLines: string[];
     if (receiving.method === 'store_pickup') {
       receivingLabel = 'Вземане от бутик SSG София';
+      const pickupNote = text(receiving.pickupNote);
       receivingLines = [
         `Получаване: ${receivingLabel}`, 'Бутик: SSG София',
+        ...(pickupNote ? [`Бележка за вземането: ${pickupNote}`] : []),
         'Подгответе бижуто и се обадете на клиента, за да уговорите вземането.',
       ];
     } else if (receiving.method === 'econt_address') {
