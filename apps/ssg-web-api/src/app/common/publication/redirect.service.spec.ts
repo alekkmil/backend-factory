@@ -101,9 +101,9 @@ describe('redirect lookup', () => {
       { status: 301, location: site('/контакти') });
   });
 
-  it('matches regardless of parameter order and tracking parameters', async () => {
+  it('matches regardless of parameter order and tracking parameters, forwarding attribution', async () => {
     assert.deepEqual(await service.lookup('/index.php?utm_source=news&page_id=44&gclid=abc&dispatch=pages.view'),
-      { status: 301, location: site('/контакти') });
+      { status: 301, location: `${site('/контакти')}?utm_source=news&gclid=abc` });
   });
 
   it('/index.php?dispatch=_no_page returns 404', async () => {

@@ -3162,11 +3162,11 @@
                       "};",
                       "const EXPECTED = \"/контакти\";",
                       "",
-                      "pm.test('one 301 to ' + EXPECTED, () => {",
+                      "pm.test('one 301 to ' + EXPECTED + ' keeping approved attribution (gclid, gbraid, wbraid, gad_source, gad_campaignid, utm_*) and dropping fbclid', () => {",
                       "  pm.response.to.have.status(301);",
-                      "  pm.expect(decode(pm.response.headers.get('Location') || '')).to.equal(origin + EXPECTED);",
+                      "  pm.expect(decode(pm.response.headers.get('Location') || '')).to.equal(origin + EXPECTED + '?utm_source=newsletter&gclid=test-1');",
                       "});",
-                      "pm.sendRequest({ url: encodeURI(origin + EXPECTED), method: 'GET' }, (error, response) => {",
+                      "pm.sendRequest({ url: encodeURI(origin + EXPECTED) + '?utm_source=newsletter&gclid=test-1', method: 'GET' }, (error, response) => {",
                       "  pm.test('destination is a final 200 (self-canonical, no further redirect)', () => {",
                       "    pm.expect(error).to.equal(null);",
                       "    pm.expect(response.code).to.equal(200);",
@@ -3180,7 +3180,7 @@
               "request": {
                 "method": "GET",
                 "header": [],
-                "url": "{{siteOrigin}}/index.php?page_id=44&utm_source=newsletter&dispatch=pages.view"
+                "url": "{{siteOrigin}}/index.php?page_id=44&utm_source=newsletter&fbclid=drop-me&gclid=test-1&dispatch=pages.view"
               }
             },
             {

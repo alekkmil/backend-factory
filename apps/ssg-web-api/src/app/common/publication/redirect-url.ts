@@ -7,13 +7,34 @@ export const CANONICAL_SITE_HOST = 'ssg.bg';
 
 /** Marketing/click tracking parameters: never part of a redirect key. */
 const TRACKING_PARAMETERS = new Set([
-  'gclid', 'gbraid', 'wbraid', 'dclid', 'fbclid', 'msclkid', 'yclid', 'igshid', 'srsltid',
-  'mc_cid', 'mc_eid', '_ga', '_gl',
+  'gclid', 'gbraid', 'wbraid', 'gad_source', 'gad_campaignid', 'dclid', 'fbclid', 'msclkid', 'yclid',
+  'igshid', 'srsltid', 'mc_cid', 'mc_eid', '_ga', '_gl',
 ]);
 
 export function isTrackingParameter(name: string): boolean {
   const key = name.toLowerCase();
   return key.startsWith('utm_') || TRACKING_PARAMETERS.has(key);
+}
+
+/** Approved ad attribution: ignored for matching like all tracking, but carried over a redirect. */
+const ATTRIBUTION_PARAMETERS = new Set(['gclid', 'gbraid', 'wbraid', 'gad_source', 'gad_campaignid']);
+
+/**
+ * The approved attribution parameters (Google click IDs and utm_*) of a requested URL, in request
+ * order with their values, ready to append to a redirect location. '' when there are none.
+ * Other tracking parameters (fbclid, _ga, ...) are deliberately not forwarded.
+ */
+export function attributionQuery(raw: string): string {
+  let url: URL;
+  try {
+    url = new URL(raw.trim(), 'https://ssg.bg');
+  } catch {
+    return '';
+  }
+  return new URLSearchParams([...url.searchParams].filter(([name]) => {
+    const key = name.toLowerCase();
+    return key.startsWith('utm_') || ATTRIBUTION_PARAMETERS.has(key);
+  })).toString();
 }
 
 /**
