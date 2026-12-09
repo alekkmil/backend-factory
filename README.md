@@ -773,8 +773,12 @@ returned publicly or logged.
 
 Spam protection combines Origin/CSRF checks, strict bounded validation,
 durable serialized limits (5 new enquiries/minute and 20/hour per guest;
-20/minute and 100/hour per IP) and a bounded in-process 20 requests/minute IP
-limiter shared with guest bootstrap/status. Exceeded limits return HTTP 429;
+20/minute and 100/hour per IP) and a bounded in-process per-IP limiter with
+separate one-minute budgets: 20 writes (quotes, orders, payment attempts,
+enquiries and their status, order-access requests), 30 guest bootstraps,
+60 reads (payment-result polling, order views) and 60 Econt lookups. Exceeded
+limits return HTTP 429 with `Retry-After` set to the seconds left in that
+budget's window (exposed to cross-origin clients);
 replays do not consume durable submission quotas. Durable IP markers use a
 SHA-256 scope, not raw addresses. Old markers for an active IP are pruned on
 successful submissions; inactive scopes remain in `ActionRequest` until an

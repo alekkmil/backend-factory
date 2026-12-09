@@ -6,6 +6,7 @@ import { PrismaService } from '../../database/prisma.service';
 import { configurationUrl, ProductReadService, routeUrl } from '../products/product-read.service';
 import type { ProductSummary } from '../products/product-read.service';
 import { routeRegistry } from '../../common/publication/route-registry';
+import { PublicContentService } from '../public-content/public-content.service';
 import type { SearchQueryDto } from './search.dto';
 import {
   projectSpecifications, readSpecifications, readSpecificationDictionary,
@@ -58,6 +59,7 @@ export class SearchService {
     private readonly prisma: PrismaService,
     private readonly products: ProductReadService,
     private readonly config: ConfigService,
+    private readonly publicContent: PublicContentService,
   ) {}
 
   async search(query: SearchQueryDto) {
@@ -268,32 +270,18 @@ export class SearchService {
     }
     const policies = await transaction.policyVersion.findMany({
       where: { locale: query.locale, current: true, published: true },
-      select: { id: true, title: true, body: true, url: true }, orderBy: { id: 'asc' },
+      select: { id: true, kind: true, title: true, body: true, url: true }, orderBy: { id: 'asc' },
     });
     for (const policy of policies) {
       if (!matches(`${policy.title}\n${policy.body}`)) continue;
       items.push({
         id: policy.id, type: 'policy', locale: query.locale, title: policy.title,
-        intro: null, url: this.policyUrl(policy.url, origin), primary_image: null,
+        // Same canonical route URL as /policies, /seo/urls and checkout: the origin a version was
+        // saved under is immutable history, not a reason to fail every query that matches its text.
+        intro: null, url: this.publicContent.policyUrl(policy.url, policy.kind, query.locale),
+        primary_image: null,
       });
     }
     return items.sort((left, right) => left.id.localeCompare(right.id));
-  }
-
-  private policyUrl(value: string, origin: URL): string {
-    let url: URL;
-    try {
-      url = new URL(value, origin);
-    } catch {
-      throw new ServiceUnavailableException({
-        code: 'ROUTE_CONFLICT', message_key: 'errors.route_unavailable',
-      });
-    }
-    if (url.origin !== origin.origin || url.username || url.password || url.hash) {
-      throw new ServiceUnavailableException({
-        code: 'ROUTE_CONFLICT', message_key: 'errors.route_unavailable',
-      });
-    }
-    return url.toString();
   }
 }

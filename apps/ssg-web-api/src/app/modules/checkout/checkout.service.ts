@@ -47,6 +47,7 @@ export class CheckoutService {
           receiving.address, receiving.cityId, receiving.officeCode]
           .some((value) => value !== undefined) || Boolean(receiving.deliveryNote) ||
           Boolean(receiving.postalCode) || Boolean(receiving.addressSupplement))) ||
+      (receiving.method !== 'store_pickup' && Boolean(receiving.pickupNote)) ||
       (receiving.method === 'econt_address' &&
         [receiving.cityId, receiving.officeCode].some((value) => value !== undefined)) ||
       (receiving.method === 'econt_office' &&
@@ -201,7 +202,8 @@ export class CheckoutService {
         },
       };
       const fulfilment = receiving.method === 'store_pickup'
-        ? { method: receiving.method, country: 'BG' }
+        ? { method: receiving.method, country: 'BG',
+            ...(receiving.pickupNote ? { pickupNote: receiving.pickupNote } : {}) }
         : {
             method: receiving.method,
             country: 'BG',

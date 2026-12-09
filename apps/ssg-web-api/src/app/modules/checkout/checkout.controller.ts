@@ -20,7 +20,7 @@ export class CheckoutController {
     @Res({ passthrough: true }) response: Response,
   ) {
     response.setHeader('Cache-Control', 'no-store');
-    this.guests.enforceRateLimit(request.ip ?? 'unknown');
+    this.guests.enforceRateLimit(request.ip ?? 'unknown', 'directory');
     return { localities: await this.econt.localities(query.locale, query.q) };
   }
 
@@ -30,7 +30,7 @@ export class CheckoutController {
     @Res({ passthrough: true }) response: Response,
   ) {
     response.setHeader('Cache-Control', 'no-store');
-    this.guests.enforceRateLimit(request.ip ?? 'unknown');
+    this.guests.enforceRateLimit(request.ip ?? 'unknown', 'directory');
     return { offices: await this.econt.offices(query.localityId, query.locale) };
   }
 

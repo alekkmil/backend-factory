@@ -14,7 +14,7 @@ import { PrismaService } from '../../database/prisma.service';
 import { configurationUrl } from '../../modules/products/product-read.service';
 import { routeRegistry } from './route-registry';
 import {
-  LEGACY_SITE_HOSTS, parseRedirectCsv, parseRedirectSource, parseRedirectTarget, pathCandidates,
+  attributionQuery, LEGACY_SITE_HOSTS, parseRedirectCsv, parseRedirectSource, parseRedirectTarget, pathCandidates,
   redundantLanguageFallback, RedirectUrlError, withoutPresentationParameters,
 } from './redirect-url';
 import type { RedirectRowInput, RedirectSource, SourceLang } from './redirect-url';
@@ -357,8 +357,20 @@ export class RedirectService {
    * page (301 to its current URL) or an imported mapping (301). Every redirect is a single hop.
    * A request carrying functional or language parameters checks mappings first, so
    * /en/?sl=en can redirect to /en/ while /en/ itself stays a live page.
+   * Tracking parameters never take part in matching; the approved attribution ones (gclid,
+   * gbraid, wbraid, gad_source, gad_campaignid, utm_*) are carried over to a same-site Location.
    */
   async lookup(url: string): Promise<{ status: 200; url: string } | { status: 301; location: string }> {
+    const result = await this.resolve(url);
+    if (result.status !== 301) return result;
+    const attribution = attributionQuery(url);
+    const location = new URL(result.location);
+    if (!attribution || location.origin !== this.siteOrigin().origin) return result;
+    location.search = attribution;
+    return { status: 301, location: location.toString() };
+  }
+
+  private async resolve(url: string): Promise<{ status: 200; url: string } | { status: 301; location: string }> {
     const source = this.parseSourceOrThrow(url);
     if (source.query !== '') {
       const mapped = await this.mappedLocation(source);

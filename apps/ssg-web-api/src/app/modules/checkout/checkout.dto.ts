@@ -145,6 +145,14 @@ export class CheckoutReceivingDto {
   @MaxLength(1000)
   @Matches(PLAIN_TEXT)
   deliveryNote?: string;
+
+  /** Customer's note for the boutique; store_pickup only (deliveryNote is the Econt equivalent). */
+  @ValidateIf((_, value: unknown) => value !== undefined && value !== '')
+  @Transform(({ value }) => normalizeText(value))
+  @IsString()
+  @MaxLength(1000)
+  @Matches(PLAIN_TEXT)
+  pickupNote?: string;
 }
 
 export class CreateCheckoutQuoteDto {

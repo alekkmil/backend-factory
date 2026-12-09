@@ -20,7 +20,15 @@ import { PrismaService } from '../../database/prisma.service';
 const SESSION_COOKIE = 'ssg_guest_session';
 const SESSION_LIFETIME_MS = 24 * 60 * 60 * 1000;
 const RATE_LIMIT_WINDOW_MS = 60 * 1000;
-const RATE_LIMIT_MAX_REQUESTS = 20;
+/**
+ * Requests per client IP per minute, counted separately per kind of traffic so that reading
+ * cannot starve writing. `poll` covers the documented 3-5 s payment-result polling (12-20/min)
+ * plus order reads and a second tab; `session` is one bootstrap per page load; `directory` is
+ * address autocomplete; `write` is everything that creates or changes something.
+ */
+const RATE_LIMITS = { write: 20, session: 30, poll: 60, directory: 60 } as const;
+export type RateLimitScope = keyof typeof RATE_LIMITS;
+const RATE_LIMIT_MAX_ENTRIES = 8192;
 
 interface RateLimitWindow {
   startedAt: number;
@@ -54,7 +62,7 @@ export class GuestSessionService {
     const sameSite = this.config.getOrThrow<'lax' | 'none'>(
       'SESSION_COOKIE_SAME_SITE',
     );
-    this.enforceRateLimit(clientIp);
+    this.enforceRateLimit(clientIp, 'session');
 
     const existingToken = this.readCookie(cookieHeader);
     const existingHash = existingToken ? this.hashToken(existingToken) : null;
@@ -176,29 +184,34 @@ export class GuestSessionService {
     }
   }
 
-  enforceRateLimit(clientIp: string): void {
+  enforceRateLimit(clientIp: string, scope: RateLimitScope = 'write'): void {
     const now = Date.now();
-    const current = this.requestsByIp.get(clientIp);
+    const key = `${scope}:${clientIp}`;
+    const current = this.requestsByIp.get(key);
     if (!current || now - current.startedAt >= RATE_LIMIT_WINDOW_MS) {
-      this.requestsByIp.set(clientIp, { startedAt: now, count: 1 });
-    } else if (current.count >= RATE_LIMIT_MAX_REQUESTS) {
+      this.requestsByIp.set(key, { startedAt: now, count: 1 });
+    } else if (current.count >= RATE_LIMITS[scope]) {
       throw new HttpException(
         {
           code: 'TEMPORARY_UNAVAILABLE',
           message_key: 'errors.temporary_unavailable',
+          // Becomes the Retry-After header: the time left until this window resets.
+          retry_after_seconds: Math.max(1, Math.ceil(
+            (current.startedAt + RATE_LIMIT_WINDOW_MS - now) / 1000,
+          )),
         },
         HttpStatus.TOO_MANY_REQUESTS,
       );
     } else {
       current.count += 1;
     }
-    if (this.requestsByIp.size > 2048) {
+    if (this.requestsByIp.size > RATE_LIMIT_MAX_ENTRIES) {
       for (const [ip, window] of this.requestsByIp) {
         if (now - window.startedAt >= RATE_LIMIT_WINDOW_MS) {
           this.requestsByIp.delete(ip);
         }
       }
-      while (this.requestsByIp.size > 2048) {
+      while (this.requestsByIp.size > RATE_LIMIT_MAX_ENTRIES) {
         const oldestIp = this.requestsByIp.keys().next().value;
         if (oldestIp === undefined) {
           break;

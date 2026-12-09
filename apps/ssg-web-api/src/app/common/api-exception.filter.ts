@@ -46,7 +46,11 @@ export class ApiExceptionFilter implements ExceptionFilter {
     const customMessageKey = customBody?.get('message_key');
 
     if (status === HttpStatus.TOO_MANY_REQUESTS) {
-      response.setHeader('Retry-After', '60');
+      const retryAfter = customBody?.get('retry_after_seconds');
+      response.setHeader('Retry-After', String(
+        typeof retryAfter === 'number' && Number.isInteger(retryAfter) &&
+          retryAfter >= 1 && retryAfter <= 60 ? retryAfter : 60,
+      ));
     }
     if (
       !(exception instanceof HttpException) &&
