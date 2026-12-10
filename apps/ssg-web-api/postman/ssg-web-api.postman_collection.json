@@ -1247,7 +1247,7 @@
                 }
               ]
             },
-            "description": "Requires a published product, requested locale translation, current route and approved media. complete_the_set is an ordered array of localized product-card objects with id, name, url, primary_image and commercial_result (display_price, primary_action, fulfilment_options, can_submit_order), plus existing summary fields. Hidden/unpublished targets are excluded; an empty array hides the section. Each item remains separately purchasable. The existing related_products field is unchanged. Set fulfilment_method and its matching locality_id or pickup_location_code together when testing a destination context. A missing product returns 404; required public URL/media configuration must be supplied."
+            "description": "Requires a published product, requested locale translation, current route and approved media. complete_the_set is an ordered array of localized product-card objects with id, name, url, primary_image and commercial_result (display_price, primary_action, fulfilment_options, can_submit_order), plus existing summary fields. Hidden/unpublished targets are excluded; an empty array hides the section. Each item remains separately purchasable. The existing related_products field is unchanged. Set fulfilment_method and its matching locality_id or pickup_location_code together when testing a destination context. A missing product returns 404; required public URL/media configuration must be supplied. Similar jewellery: jewellery_type is the product's jewellery_type dictionary code (e.g. ring; null for loose stones). related_products is filled automatically with up to four other products of exactly that type which are published with a current BG and EN page and a main image: hand-picked related links first (if any), then the staff category order for that type (Catalogue admin / category order; necklace and pendant share necklaces_and_pendants), then product ID. The IDs and their order are identical for locale=bg and locale=en; only names/URLs are localized. No initialization or recalculation is needed: it is computed on every read, and changing the category order or a product's type/publication changes the result immediately. Fewer than four (or []) means fewer such products exist."
           },
           "response": []
         },
@@ -2023,7 +2023,7 @@
               "options": { "raw": { "language": "json" } }
             },
             "url": "{{baseUrl}}/api/admin/website/settings",
-            "description": "Read version first. Referenced store must exist with valid BG/EN data. Optional coordinator_emails (array, max 20, [] clears) sets the private enquiry notification recipients; legacy coordinator_email (single, null clears) is still accepted but not together with coordinator_emails. Never returned by public contacts. Commercial settings are not editable here."
+            "description": "Read version first. Referenced store must exist with valid BG/EN data. Optional coordinator_emails (array, max 20, [] clears) sets the private enquiry notification recipients; legacy coordinator_email (single, null clears) is still accepted but not together with coordinator_emails. Never returned by public contacts. Online-sales switches are edited with the online_sales object: see the Online-sales configuration requests in this folder."
           },
           "response": []
         },
@@ -2046,7 +2046,286 @@
             "description": "Publish matching current cookies policy in both languages first. This necessary-only example adds no analytics/marketing consent. Supply actual approved providers and persistence if required."
           },
           "response": []
+        },
+{
+  "name": "Online-sales configuration 1 - Read and back up (PROD)",
+  "event": [
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "if (pm.response.code === 200) {",
+          "  const body = pm.response.json();",
+          "  pm.collectionVariables.set('onlineSalesExpectedVersion', String(body.version));",
+          "  if (!pm.collectionVariables.get('onlineSalesBackup')) {",
+          "    pm.collectionVariables.set('onlineSalesBackup', JSON.stringify(body.online_sales));",
+          "  }",
+          "  pm.test('online_sales present', () => pm.expect(body.online_sales).to.be.an('object'));",
+          "}"
+        ]
+      }
+    }
+  ],
+  "request": {
+    "method": "GET",
+    "header": [
+      {
+        "key": "X-Prod-Staff-Token",
+        "value": "{{prodStaffAuthToken}}"
+      },
+      {
+        "key": "X-CSRF-Token",
+        "value": "{{prodStaffCsrfToken}}"
+      }
+    ],
+    "url": "{{baseUrl}}/api/admin/website/settings",
+    "description": "Step 1 - read and SAVE the current configuration. Staff-only. PROD: PROD_STAFF_AUTH_ENABLED=true on the server; send X-Prod-Staff-Token (PROD_STAFF_AUTH_TOKEN) and X-CSRF-Token (PROD_STAFF_CSRF_TOKEN). Origin is optional in production but, if sent, must be one of CORS_ORIGINS. DEV: use X-Dev-Staff-Token + the DEV CSRF token and an allowed Origin. Set baseUrl to the PROD API, and prodStaffAuthToken / prodStaffCsrfToken as private (current-value only) variables; never export them. 200 returns {version, currency, online_sales:{ready, allowed_product_types, allowed_jewellery_type_codes, max_online_price}, site_contacts, cookie_config, coordinator_emails, coordinator_email}. The test script stores version in onlineSalesExpectedVersion and, the FIRST time only, the whole online_sales object in onlineSalesBackup (it is not overwritten by later reads; clear the variable to take a new backup). Also keep a copy of the response body outside Postman before changing anything."
+  },
+  "response": [
+    {
+      "name": "200 current configuration (not ready, empty allowlists)",
+      "originalRequest": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Prod-Staff-Token",
+            "value": "{{prodStaffAuthToken}}"
+          },
+          {
+            "key": "X-CSRF-Token",
+            "value": "{{prodStaffCsrfToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/admin/website/settings"
+      },
+      "status": "OK",
+      "code": 200,
+      "_postman_previewlanguage": "json",
+      "header": [
+        {
+          "key": "Content-Type",
+          "value": "application/json"
         }
+      ],
+      "body": "{\n  \"version\": 12,\n  \"currency\": \"EUR\",\n  \"online_sales\": {\n    \"ready\": false,\n    \"allowed_product_types\": [],\n    \"allowed_jewellery_type_codes\": [],\n    \"max_online_price\": null\n  },\n  \"site_contacts\": {\n    \"phone\": \"+359 2 000 0000\",\n    \"email\": \"info@example.test\",\n    \"store_codes\": [\n      \"sofia\"\n    ],\n    \"verified_links\": []\n  },\n  \"cookie_config\": {\n    \"version\": \"v1\",\n    \"policy_version\": \"2026-12-06-v1\",\n    \"necessary_enabled\": true,\n    \"optional_categories\": [],\n    \"providers\": [],\n    \"persistence_days\": null\n  },\n  \"coordinator_emails\": [\n    \"staff@example.test\"\n  ],\n  \"coordinator_email\": \"staff@example.test\"\n}"
+    }
+  ]
+},
+{
+  "name": "Online-sales configuration 2 - Enable (PROD)",
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "pm.collectionVariables.set('onlineSalesRequestId', pm.variables.replaceIn('{{$guid}}'));",
+          "if (!pm.collectionVariables.get('onlineSalesJewelleryTypeCodes')) {",
+          "  pm.collectionVariables.set('onlineSalesJewelleryTypeCodes', '[\"ring\", \"earrings\", \"necklace\", \"pendant\", \"bracelet\"]');",
+          "}"
+        ]
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "if (pm.response.code === 200) {",
+          "  const body = pm.response.json();",
+          "  pm.collectionVariables.set('onlineSalesExpectedVersion', String(body.version));",
+          "}",
+          "pm.test('saved', () => pm.response.to.have.status(200));"
+        ]
+      }
+    }
+  ],
+  "request": {
+    "method": "PATCH",
+    "header": [
+      {
+        "key": "Content-Type",
+        "value": "application/json"
+      },
+      {
+        "key": "X-Prod-Staff-Token",
+        "value": "{{prodStaffAuthToken}}"
+      },
+      {
+        "key": "X-CSRF-Token",
+        "value": "{{prodStaffCsrfToken}}"
+      }
+    ],
+    "body": {
+      "mode": "raw",
+      "raw": "{\n  \"request_id\": \"{{onlineSalesRequestId}}\",\n  \"expected_version\": {{onlineSalesExpectedVersion}},\n  \"online_sales\": {\n    \"ready\": true,\n    \"allowed_product_types\": [\"jewellery\"],\n    \"allowed_jewellery_type_codes\": {{onlineSalesJewelleryTypeCodes}},\n    \"max_online_price\": \"2000.00\"\n  }\n}",
+      "options": {
+        "raw": {
+          "language": "json"
+        }
+      }
+    },
+    "url": "{{baseUrl}}/api/admin/website/settings",
+    "description": "Step 2 - enable online sales. Staff-only. PROD: PROD_STAFF_AUTH_ENABLED=true on the server; send X-Prod-Staff-Token (PROD_STAFF_AUTH_TOKEN) and X-CSRF-Token (PROD_STAFF_CSRF_TOKEN). Origin is optional in production but, if sent, must be one of CORS_ORIGINS. DEV: use X-Dev-Staff-Token + the DEV CSRF token and an allowed Origin. Set baseUrl to the PROD API, and prodStaffAuthToken / prodStaffCsrfToken as private (current-value only) variables; never export them. Body: request_id (fresh UUID per intended change; the pre-request script generates one), expected_version (the version just read; a different live version returns 409 VERSION_CONFLICT and nothing is saved - read again), and the COMPLETE online_sales object: ready (boolean master switch; false keeps every product on enquiry), allowed_product_types (subset of [\"jewellery\",\"loose_stone\"]), allowed_jewellery_type_codes (active jewellery_type dictionary codes, e.g. ring, earrings, necklace, pendant, bracelet, engagement_ring, wedding_band, chain, cross, brooch, set; the admin diagnostics response shows each product's jewellery_type_code - list every type the 209 candidates use), max_online_price (string with exactly two decimals in the settings currency, e.g. \"2000.00\"; null removes the per-unit cap). All four fields are required and replace the stored values; other settings (contacts, cookies, coordinator emails) are untouched when omitted. The EUR 2,000 cart limit is a fixed backend rule (limitMinor 200000) that this request cannot change; \"2000.00\" keeps the per-unit cap equal to it. Edit onlineSalesJewelleryTypeCodes (a JSON array) before sending. 200 returns the new settings with version+1 and replayed:false; the script saves the new version. 400 ONLINE_SALES_INVALID with details.field = online_sales.allowed_jewellery_type_codes (unknown/inactive code), online_sales.ready (ready:true with no product type, or jewellery allowed with no type code) or online_sales.max_online_price (not above 0); 400 VALIDATION_ERROR for a malformed body. Takes effect immediately for product, catalogue and checkout responses; open quotes created under the previous version must be re-quoted. Verify with Catalogue admin / online-sale diagnostics (sales_settings_ready and product_type_allowed pass) and the BG/EN storefront."
+  },
+  "response": [
+    {
+      "name": "200 enabled",
+      "originalRequest": {
+        "method": "PATCH",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "X-Prod-Staff-Token",
+            "value": "{{prodStaffAuthToken}}"
+          },
+          {
+            "key": "X-CSRF-Token",
+            "value": "{{prodStaffCsrfToken}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"request_id\": \"3f0c6c43-6f0e-4b8a-9a64-2b1f0d6f7a11\",\n  \"expected_version\": 12,\n  \"online_sales\": {\n    \"ready\": true,\n    \"allowed_product_types\": [\"jewellery\"],\n    \"allowed_jewellery_type_codes\": [\"ring\", \"earrings\", \"necklace\", \"pendant\", \"bracelet\"],\n    \"max_online_price\": \"2000.00\"\n  }\n}"
+        },
+        "url": "{{baseUrl}}/api/admin/website/settings"
+      },
+      "status": "OK",
+      "code": 200,
+      "_postman_previewlanguage": "json",
+      "header": [
+        {
+          "key": "Content-Type",
+          "value": "application/json"
+        }
+      ],
+      "body": "{\n  \"version\": 13,\n  \"currency\": \"EUR\",\n  \"online_sales\": {\n    \"ready\": true,\n    \"allowed_product_types\": [\n      \"jewellery\"\n    ],\n    \"allowed_jewellery_type_codes\": [\n      \"ring\",\n      \"earrings\",\n      \"necklace\",\n      \"pendant\",\n      \"bracelet\"\n    ],\n    \"max_online_price\": \"2000.00\"\n  },\n  \"site_contacts\": {\n    \"phone\": \"+359 2 000 0000\",\n    \"email\": \"info@example.test\",\n    \"store_codes\": [\n      \"sofia\"\n    ],\n    \"verified_links\": []\n  },\n  \"cookie_config\": {\n    \"version\": \"v1\",\n    \"policy_version\": \"2026-12-06-v1\",\n    \"necessary_enabled\": true,\n    \"optional_categories\": [],\n    \"providers\": [],\n    \"persistence_days\": null\n  },\n  \"coordinator_emails\": [\n    \"staff@example.test\"\n  ],\n  \"coordinator_email\": \"staff@example.test\",\n  \"replayed\": false\n}"
+    },
+    {
+      "name": "409 settings changed since they were read",
+      "originalRequest": {
+        "method": "PATCH",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "X-Prod-Staff-Token",
+            "value": "{{prodStaffAuthToken}}"
+          },
+          {
+            "key": "X-CSRF-Token",
+            "value": "{{prodStaffCsrfToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/admin/website/settings"
+      },
+      "status": "Conflict",
+      "code": 409,
+      "_postman_previewlanguage": "json",
+      "header": [
+        {
+          "key": "Content-Type",
+          "value": "application/json"
+        }
+      ],
+      "body": "{\n  \"code\": \"VERSION_CONFLICT\",\n  \"message_key\": \"errors.version_conflict\",\n  \"correlation_id\": \"0b6f1f4e-2f2b-4b0e-9f0a-6f3c1c0f7a55\"\n}"
+    },
+    {
+      "name": "400 unknown jewellery type code",
+      "originalRequest": {
+        "method": "PATCH",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "X-Prod-Staff-Token",
+            "value": "{{prodStaffAuthToken}}"
+          },
+          {
+            "key": "X-CSRF-Token",
+            "value": "{{prodStaffCsrfToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/admin/website/settings"
+      },
+      "status": "Bad Request",
+      "code": 400,
+      "_postman_previewlanguage": "json",
+      "header": [
+        {
+          "key": "Content-Type",
+          "value": "application/json"
+        }
+      ],
+      "body": "{\n  \"code\": \"ONLINE_SALES_INVALID\",\n  \"message_key\": \"errors.validation\",\n  \"correlation_id\": \"0b6f1f4e-2f2b-4b0e-9f0a-6f3c1c0f7a55\",\n  \"details\": {\n    \"field\": \"online_sales.allowed_jewellery_type_codes\"\n  }\n}"
+    }
+  ]
+},
+{
+  "name": "Online-sales configuration 3 - Restore backup (PROD)",
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "pm.collectionVariables.set('onlineSalesRequestId', pm.variables.replaceIn('{{$guid}}'));",
+          "if (!pm.collectionVariables.get('onlineSalesBackup')) throw new Error('No onlineSalesBackup: run step 1 before changing settings, or paste the saved online_sales JSON into that variable.');"
+        ]
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "if (pm.response.code === 200) {",
+          "  const body = pm.response.json();",
+          "  pm.collectionVariables.set('onlineSalesExpectedVersion', String(body.version));",
+          "}",
+          "pm.test('restored', () => pm.response.to.have.status(200));"
+        ]
+      }
+    }
+  ],
+  "request": {
+    "method": "PATCH",
+    "header": [
+      {
+        "key": "Content-Type",
+        "value": "application/json"
+      },
+      {
+        "key": "X-Prod-Staff-Token",
+        "value": "{{prodStaffAuthToken}}"
+      },
+      {
+        "key": "X-CSRF-Token",
+        "value": "{{prodStaffCsrfToken}}"
+      }
+    ],
+    "body": {
+      "mode": "raw",
+      "raw": "{\n  \"request_id\": \"{{onlineSalesRequestId}}\",\n  \"expected_version\": {{onlineSalesExpectedVersion}},\n  \"online_sales\": {{onlineSalesBackup}}\n}",
+      "options": {
+        "raw": {
+          "language": "json"
+        }
+      }
+    },
+    "url": "{{baseUrl}}/api/admin/website/settings",
+    "description": "Step 3 (only if verification fails) - restore the configuration saved in step 1. Staff-only. PROD: PROD_STAFF_AUTH_ENABLED=true on the server; send X-Prod-Staff-Token (PROD_STAFF_AUTH_TOKEN) and X-CSRF-Token (PROD_STAFF_CSRF_TOKEN). Origin is optional in production but, if sent, must be one of CORS_ORIGINS. DEV: use X-Dev-Staff-Token + the DEV CSRF token and an allowed Origin. Set baseUrl to the PROD API, and prodStaffAuthToken / prodStaffCsrfToken as private (current-value only) variables; never export them. Sends onlineSalesBackup back unchanged as online_sales with the current version (run Read first if anything else changed settings; 409 VERSION_CONFLICT means read again). The version number keeps increasing: a restore is a new save of the old values, not a rollback of the version. To restore by hand, PATCH the online_sales object from your saved step-1 response. For an immediate stop without a backup, send the current online_sales with ready:false."
+  },
+  "response": []
+}
       ]
     },
     {

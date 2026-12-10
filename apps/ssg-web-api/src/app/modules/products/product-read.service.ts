@@ -222,6 +222,8 @@ interface ProductDetail extends ProductSummary {
     price: { amount: string; currency: string };
     fulfilment_options: FulfilmentOptions;
   }[];
+  /** jewellery_type dictionary code (e.g. "ring"); null for loose stones. */
+  jewellery_type: string | null;
   related_products: ProductSummary[];
   complete_the_set: ProductSummary[];
   dates: {
@@ -499,6 +501,9 @@ function commercialUnits(stocks: StockRow[]): CommercialUnitInput[] {
     dimensions: stock.dimensions,
   }));
 }
+
+/** Size of the "Similar jewellery" block on a product page. */
+const SIMILAR_PRODUCTS_LIMIT = 4;
 
 export function routeUrl(path: string, origin: URL): string {
   const hasControlCharacters = [...path].some((character) => {
@@ -1202,6 +1207,21 @@ export class ProductReadService {
         );
       }
     }
+    const jewelleryTypeCode = revision.jewelleryTypeIdRelation?.code ?? null;
+    if (relatedProducts.length < SIMILAR_PRODUCTS_LIMIT && jewelleryTypeCode) {
+      const similarIds = await this.similarProductIds(
+        transaction,
+        jewelleryTypeCode,
+        [data.product.id, ...relatedProducts.map((product) => product.id)],
+        SIMILAR_PRODUCTS_LIMIT - relatedProducts.length,
+      );
+      const similar = await this.catalogCandidates(transaction, similarIds, locale, context);
+      const similarById = new Map(similar.map((candidate) => [candidate.summary.id, candidate.summary]));
+      for (const id of similarIds) {
+        const product = similarById.get(id);
+        if (product) relatedProducts.push(product);
+      }
+    }
 
     const setLinks = await transaction.revisionSetProduct.findMany({
       where: { revisionId: revision.id },
@@ -1235,6 +1255,7 @@ export class ProductReadService {
       gemstones,
       media,
       stock_choices: stockChoices,
+      jewellery_type: jewelleryTypeCode,
       related_products: relatedProducts,
       complete_the_set: completeTheSet,
       dates: {
@@ -1244,6 +1265,52 @@ export class ProductReadService {
         public_modified_at: translation.publicModifiedAt?.toISOString() ?? null,
       },
     };
+  }
+
+  /**
+   * "Similar jewellery": other products of exactly the same jewellery type, in the order staff
+   * curate for that type's category listing (then by ID). Locale-independent on purpose: a
+   * candidate must be fully public in BOTH languages, so BG and EN return the same IDs in the
+   * same order and no candidate can fail to render in one of them.
+   */
+  private async similarProductIds(
+    transaction: Prisma.TransactionClient,
+    jewelleryTypeCode: string,
+    excludeIds: string[],
+    limit: number,
+  ): Promise<string[]> {
+    const both = (["bg", "en"] as const);
+    const rows = await transaction.product.findMany({
+      where: {
+        id: { notIn: excludeIds },
+        publicationStatus: "published",
+        AND: both.map((locale) => ({
+          from_PublicRoute_productId: { some: { locale, state: "current" as const } },
+        })),
+        currentRevisionIdRelation: {
+          is: {
+            state: "published",
+            jewelleryTypeIdRelation: { is: { group: "jewellery_type", code: jewelleryTypeCode } },
+            from_RevisionImage_revisionId: { some: { assetIdRelation: { is: { role: "main" } } } },
+            AND: both.map((locale) => ({
+              from_ProductTranslation_revisionId: { some: { locale, name: { not: null } } },
+            })),
+          },
+        },
+      },
+      orderBy: { id: "asc" },
+      select: { id: true },
+    });
+    const category = ["necklace", "pendant"].includes(jewelleryTypeCode)
+      ? "necklaces_and_pendants" : jewelleryTypeCode;
+    const order = await transaction.categoryOrderItem.findMany({
+      where: { category, productId: { in: rows.map((row) => row.id) } },
+      orderBy: { sortOrder: "asc" },
+      select: { productId: true },
+    });
+    const ranked = order.map((item) => item.productId);
+    const listed = new Set(ranked);
+    return [...ranked, ...rows.map((row) => row.id).filter((id) => !listed.has(id))].slice(0, limit);
   }
 
   private async projectSummary(

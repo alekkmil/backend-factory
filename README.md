@@ -1451,8 +1451,11 @@ the saved order containing the existing product-card shape: `id`, `name`,
 `display_price`, `primary_action`, fulfilment options and `can_submit_order`).
 Other existing summary fields are also present. The selection is shared by
 both locales; unpublished or hidden targets are excluded. Each piece keeps
-its own price and purchase eligibility. Existing `related_products` is
-unchanged. Frontends should hide the section when the array is empty and use
+its own price and purchase eligibility. `related_products` (Similar jewellery)
+holds up to four products: explicit related links first, then other products
+of exactly the same `jewellery_type` (also returned on the detail) that are
+published with current BG and EN pages and a main image, in that type's
+category order and then by ID, identical in both locales. Frontends should hide the section when the array is empty and use
 the title „Допълнете комплекта“ / “Complete the set” above Similar jewellery.
 
 The additive `20261127120000_add_revision_set_products` migration is required.

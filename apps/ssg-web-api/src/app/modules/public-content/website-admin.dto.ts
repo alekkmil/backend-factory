@@ -1,10 +1,10 @@
 import { Type } from 'class-transformer';
 import {
-  ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsDefined, IsEmail,
+  ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsBoolean, IsDefined, IsEmail,
   IsIn, IsInt, IsISO8601, IsObject, IsString, IsUUID, Matches,
   MaxLength, Min, ValidateIf, ValidateNested,
 } from 'class-validator';
-import { ContentType, Locale, LocationCode, PolicyKind } from '../../../generated/prisma/enums';
+import { ContentType, Locale, LocationCode, PolicyKind, ProductType } from '../../../generated/prisma/enums';
 import type { Prisma } from '../../../generated/prisma/client';
 
 export class WebsiteKeyDto {
@@ -167,10 +167,46 @@ export class WebsitePolicyDto extends WebsiteWriteDto {
   translations!: WebsitePolicyTranslationDto[];
 }
 
+/**
+ * The online-sales switches, always sent and returned as one complete object so that a saved
+ * GET value can be PATCHed back unchanged to restore it.
+ */
+export class WebsiteOnlineSalesDto {
+  /** Master readiness: false keeps every product on enquiry regardless of the lists below. */
+  @IsBoolean()
+  ready!: boolean;
+
+  @IsArray()
+  @ArrayUnique()
+  @IsIn(Object.values(ProductType), { each: true })
+  allowed_product_types!: ProductType[];
+
+  /** Active jewellery_type dictionary codes; only consulted for jewellery products. */
+  @IsArray()
+  @ArrayMaxSize(200)
+  @ArrayUnique()
+  @IsString({ each: true })
+  @Matches(/^[A-Za-z0-9_-]{1,80}$/, { each: true })
+  allowed_jewellery_type_codes!: string[];
+
+  /** Highest unit price sold online, e.g. "2000.00"; null removes the per-unit cap. */
+  @ValidateIf((_, value: unknown) => value !== null)
+  @IsString()
+  @Matches(/^(?:0|[1-9]\d{0,9})\.\d{2}$/)
+  max_online_price!: string | null;
+}
+
 export class WebsiteSettingsDto extends WebsiteWriteDto {
   @IsInt()
   @Min(1)
   expected_version!: number;
+
+  @ValidateIf((_, value: unknown) => value !== undefined)
+  @IsDefined()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => WebsiteOnlineSalesDto)
+  online_sales?: WebsiteOnlineSalesDto;
 
   @ValidateIf((_, value: unknown) => value !== undefined)
   @IsDefined()

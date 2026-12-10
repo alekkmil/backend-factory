@@ -91,7 +91,7 @@ export class ApiExceptionFilter implements ExceptionFilter {
       ));
     }
     if (status === HttpStatus.BAD_REQUEST &&
-        ['WEBSITE_CONTENT_INVALID', 'LINK_TARGET_UNAVAILABLE'].includes(body.code) &&
+        ['WEBSITE_CONTENT_INVALID', 'LINK_TARGET_UNAVAILABLE', 'ONLINE_SALES_INVALID'].includes(body.code) &&
         details && typeof details === 'object' && !Array.isArray(details)) {
       body.details = {};
       for (const [key, value] of Object.entries(details)) {
