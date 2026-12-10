@@ -414,7 +414,8 @@ export class WebsiteAdminService {
       if (!settings) throw new NotFoundException();
       if (settings.version !== input.expected_version) conflict();
       if (input.site_contacts === undefined && input.cookie_config === undefined &&
-          input.coordinator_email === undefined && input.coordinator_emails === undefined) {
+          input.coordinator_email === undefined && input.coordinator_emails === undefined &&
+          input.online_sales === undefined) {
         invalid('WEBSITE_SETTINGS_EMPTY');
       }
       if (input.coordinator_email !== undefined && input.coordinator_emails !== undefined) {
@@ -422,8 +423,31 @@ export class WebsiteAdminService {
       }
       const coordinatorEmails = input.coordinator_emails ??
         (input.coordinator_email === undefined ? undefined : input.coordinator_email === null ? [] : [input.coordinator_email]);
+      const sales = input.online_sales;
+      if (sales) {
+        const price = sales.max_online_price === null ? null : new Prisma.Decimal(sales.max_online_price);
+        if (price?.lte(0)) invalid('ONLINE_SALES_INVALID', { field: 'online_sales.max_online_price' });
+        const known = await tx.dictionaryEntry.findMany({
+          where: { group: 'jewellery_type', active: true, code: { in: sales.allowed_jewellery_type_codes } },
+          select: { code: true },
+        });
+        if (known.length !== sales.allowed_jewellery_type_codes.length) {
+          invalid('ONLINE_SALES_INVALID', { field: 'online_sales.allowed_jewellery_type_codes' });
+        }
+        // Readiness with nothing sellable is a misconfiguration, not a way to switch sales off.
+        if (sales.ready && (sales.allowed_product_types.length === 0 ||
+            (sales.allowed_product_types.includes('jewellery') &&
+              sales.allowed_jewellery_type_codes.length === 0))) {
+          invalid('ONLINE_SALES_INVALID', { field: 'online_sales.ready' });
+        }
+      }
       await tx.shopSettings.update({
         where: { id: 1 }, data: {
+          ...(sales === undefined ? {} : {
+            ready: sales.ready, allowedProductTypes: sales.allowed_product_types,
+            allowedJewelleryTypeCodes: sales.allowed_jewellery_type_codes,
+            maxOnlinePrice: sales.max_online_price,
+          }),
           ...(input.site_contacts === undefined ? {} : { siteContacts: input.site_contacts }),
           ...(input.cookie_config === undefined ? {} : { cookieConfig: input.cookie_config }),
           ...(coordinatorEmails === undefined ? {} : { coordinatorEmails: uniqueEmails(coordinatorEmails) }),
@@ -493,11 +517,21 @@ export class WebsiteAdminService {
   private async readSettings(tx: Prisma.TransactionClient) {
     const row = await tx.shopSettings.findUnique({
       where: { id: 1 },
-      select: { version: true, siteContacts: true, cookieConfig: true, coordinatorEmails: true },
+      select: {
+        version: true, siteContacts: true, cookieConfig: true, coordinatorEmails: true, currency: true,
+        ready: true, allowedProductTypes: true, allowedJewelleryTypeCodes: true, maxOnlinePrice: true,
+      },
     });
     if (!row) throw new NotFoundException();
     return {
-      version: row.version, site_contacts: row.siteContacts, cookie_config: row.cookieConfig,
+      version: row.version, currency: row.currency,
+      // Same shape PATCH accepts, so this value can be sent back as-is to restore it.
+      online_sales: {
+        ready: row.ready, allowed_product_types: row.allowedProductTypes,
+        allowed_jewellery_type_codes: row.allowedJewelleryTypeCodes,
+        max_online_price: row.maxOnlinePrice?.toFixed(2) ?? null,
+      },
+      site_contacts: row.siteContacts, cookie_config: row.cookieConfig,
       coordinator_emails: row.coordinatorEmails,
       // Legacy field: the first recipient, kept for older admin clients.
       coordinator_email: row.coordinatorEmails[0] ?? null,
